@@ -73,6 +73,30 @@ export interface ExecutionArchiveRecord {
   createdAt: string;
 }
 
+export type ConversationEventType =
+  | "user_message"
+  | "assistant_message"
+  | "bash_command"
+  | "bash_result"
+  | "permission_decision"
+  | "user_correction"
+  | "task_transition"
+  | "file_ref"
+  | "compaction"
+  | "memory_retrieved";
+
+export interface ConversationEventRecord {
+  id: string;
+  sessionId: string;
+  turnId: string;
+  taskId: string | null;
+  seq: number;
+  eventType: ConversationEventType;
+  payload: Record<string, unknown>;
+  cwd: string;
+  createdAt: string;
+}
+
 export class MemoryStore {
   private readonly db: DatabaseSync;
 
@@ -137,6 +161,22 @@ export class MemoryStore {
         stderr TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS conversation_events (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        task_id TEXT,
+        seq INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_conv_events_session_seq
+        ON conversation_events(session_id, seq);
 
       CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
         id UNINDEXED,
@@ -581,6 +621,77 @@ export class MemoryStore {
       content: String(r.content),
       createdAt: String(r.created_at),
     }));
+  }
+
+  public appendEvent(input: {
+    sessionId: string;
+    turnId: string;
+    taskId?: string | null;
+    eventType: ConversationEventType;
+    payload: Record<string, unknown>;
+    cwd?: string;
+  }): ConversationEventRecord {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const row = this.db
+      .prepare(`SELECT COALESCE(MAX(seq), 0) AS max_seq FROM conversation_events WHERE session_id = ?`)
+      .get(input.sessionId) as { max_seq: number };
+    const seq = Number(row?.max_seq ?? 0) + 1;
+    const cleanJson = scrubSecrets(JSON.stringify(input.payload));
+    const cwd = input.cwd ?? process.cwd();
+
+    this.db
+      .prepare(
+        `INSERT INTO conversation_events (id, session_id, turn_id, task_id, seq, event_type, payload_json, cwd, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, input.sessionId, input.turnId, input.taskId ?? null, seq, input.eventType, cleanJson, cwd, now);
+
+    return {
+      id,
+      sessionId: input.sessionId,
+      turnId: input.turnId,
+      taskId: input.taskId ?? null,
+      seq,
+      eventType: input.eventType,
+      payload: JSON.parse(cleanJson) as Record<string, unknown>,
+      cwd,
+      createdAt: now,
+    };
+  }
+
+  public getSessionEvents(
+    sessionId: string,
+    limit = 200,
+    eventTypes?: ConversationEventType[]
+  ): ConversationEventRecord[] {
+    let sql = `SELECT * FROM conversation_events WHERE session_id = ?`;
+    const params: Array<string | number> = [sessionId];
+    if (eventTypes && eventTypes.length > 0) {
+      sql += ` AND event_type IN (${eventTypes.map(() => "?").join(",")})`;
+      params.push(...eventTypes);
+    }
+    sql += ` ORDER BY seq DESC LIMIT ?`;
+    params.push(limit);
+
+    const rows = this.db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+    return rows.reverse().map((r) => ({
+      id: String(r.id),
+      sessionId: String(r.session_id),
+      turnId: String(r.turn_id),
+      taskId: r.task_id ? String(r.task_id) : null,
+      seq: Number(r.seq),
+      eventType: String(r.event_type) as ConversationEventType,
+      payload: JSON.parse(String(r.payload_json)) as Record<string, unknown>,
+      cwd: String(r.cwd),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  public pruneOldEvents(retainDays = 90): number {
+    const cutoff = new Date(Date.now() - retainDays * 24 * 60 * 60 * 1000).toISOString();
+    const res = this.db.prepare(`DELETE FROM conversation_events WHERE created_at < ?`).run(cutoff);
+    return Number(res.changes);
   }
 }
 

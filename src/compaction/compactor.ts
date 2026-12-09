@@ -110,8 +110,19 @@ export function compactMessages(
   }
 
   const systemMsg = messages[0];
-  const middle = messages.slice(1, messages.length - keepRecent);
-  const recent = messages.slice(messages.length - keepRecent);
+  let splitIdx = messages.length - keepRecent;
+
+  // Never split an assistant tool_calls message from its paired tool result (OpenCode/Codex rule)
+  while (splitIdx > 1 && messages[splitIdx]?.role === "tool") {
+    splitIdx--;
+  }
+  if (splitIdx <= 1) {
+    const state = extractTaskState(messages, priorState);
+    return { messages, taskState: state, summary: "", compactedCount: 0 };
+  }
+
+  const middle = messages.slice(1, splitIdx);
+  const recent = messages.slice(splitIdx);
 
   const nonSummaryMiddle = middle.filter(
     (m) => !(m.role === "user" && m.content?.startsWith("[COMPACTED_CONTEXT]"))

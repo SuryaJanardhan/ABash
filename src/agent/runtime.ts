@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { AbashConfig } from "../config/types.js";
 import { compactMessages, estimateContextTokens, TaskState } from "../compaction/compactor.js";
 import { BashExecutionResult, executeBash, formatUntrustedResult } from "../executor/bash.js";
@@ -12,6 +13,14 @@ import { CapabilityCategory, PermissionEngine, PolicyEvaluation } from "../secur
 import { loadAllSkills, selectRelevantSkills, SkillDefinition } from "../skills/loader.js";
 import { classifyTaskComplexity } from "./complexity.js";
 import { assembleBudgetedContext, buildEphemeralMessages } from "./context.js";
+import {
+  createEmptyReferents,
+  detectUserCorrection,
+  reconstructReferentsFromEvents,
+  resolveConversationalReferences,
+  updateReferentsFromBash,
+  WorkingReferents,
+} from "./referents.js";
 import { TurnTrace } from "./trace.js";
 
 export type ApprovalChoice = "once" | "session" | "always" | "deny";
@@ -68,6 +77,7 @@ function buildRecoveryHint(result: BashExecutionResult): string | null {
 export class AgentRuntime {
   private history: ChatMessage[] = [];
   private taskState: TaskState | undefined;
+  private referents: WorkingReferents = createEmptyReferents();
   private readonly profile: SystemProfile;
   private readonly skills: SkillDefinition[];
 
@@ -86,6 +96,7 @@ export class AgentRuntime {
   public reset(): void {
     this.history = [{ role: "system", content: buildBaseSystemPrompt() }];
     this.taskState = undefined;
+    this.referents = createEmptyReferents();
   }
 
   public loadHistory(messages: Array<{ role: string; content: string }>): void {
@@ -93,6 +104,12 @@ export class AgentRuntime {
     for (const m of messages) {
       if (m.role === "user" || m.role === "assistant") {
         this.history.push({ role: m.role, content: m.content });
+      }
+    }
+    if (this.memory && this.sessionId) {
+      const events = this.memory.getSessionEvents(this.sessionId, 200);
+      if (events.length > 0) {
+        this.referents = reconstructReferentsFromEvents(events);
       }
     }
   }
@@ -122,11 +139,35 @@ export class AgentRuntime {
     signal?: AbortSignal
   ): Promise<AgentTurnResult> {
     const assessment = classifyTaskComplexity(userInput);
+    const turnId = crypto.randomUUID().slice(0, 8);
+    this.referents.lastObjective = userInput.slice(0, 160);
 
-    // 1. Selective OS & Filesystem Resolution
+    const correction = detectUserCorrection(userInput);
+    if (correction.isCorrection && this.memory && this.sessionId) {
+      this.memory.appendEvent({
+        sessionId: this.sessionId,
+        turnId,
+        eventType: "user_correction",
+        payload: { text: userInput, correctedValue: correction.correctedValue ?? "" },
+      });
+      if (correction.correctedValue) {
+        consolidateMemory(this.memory, {
+          layer: "semantic",
+          content: `User correction: ${correction.correctedValue}`,
+          tags: "correction",
+          importance: 0.85,
+          confidence: 0.95,
+          osContext: `${this.profile.distro} ${this.profile.distroVersion}`,
+          sessionId: this.sessionId,
+        });
+      }
+    }
+
+    // 1. Selective OS, Filesystem, and Conversational Referent Resolution
     const osSlice = selectRelevantProfileContext(userInput, this.profile);
     const fsCandidates = resolveMentionedPaths(userInput, process.cwd());
     const fsHint = formatResolvedPathsHint(fsCandidates);
+    const refHint = resolveConversationalReferences(userInput, this.referents);
 
     // 2. Adaptive Hybrid RAG Retrieval
     const ragStart = Date.now();
@@ -145,6 +186,14 @@ export class AgentRuntime {
         memories.length,
         Array.from(new Set(memories.map((m) => m.layer)))
       );
+      if (this.memory && this.sessionId) {
+        this.memory.appendEvent({
+          sessionId: this.sessionId,
+          turnId,
+          eventType: "memory_retrieved",
+          payload: { memoryIds: memories.map((m) => m.id) },
+        });
+      }
     }
 
     // 3. Lazy Skill Loading
@@ -154,6 +203,7 @@ export class AgentRuntime {
     const budgetRes = assembleBudgetedContext(
       [
         { name: "OS", content: osSlice, priority: 95 },
+        { name: "ActiveReferents", content: refHint, priority: 92 },
         { name: "Paths", content: fsHint, priority: 90 },
         {
           name: "Memories",
@@ -174,6 +224,12 @@ export class AgentRuntime {
 
     if (this.memory && this.sessionId) {
       this.memory.appendSessionMessage(this.sessionId, "user", userInput);
+      this.memory.appendEvent({
+        sessionId: this.sessionId,
+        turnId,
+        eventType: "user_message",
+        payload: { text: userInput },
+      });
     }
 
     let compactedMessages = 0;
@@ -181,6 +237,14 @@ export class AgentRuntime {
       compactedMessages = this.compactNow();
       if (compactedMessages > 0) {
         callbacks.onCompaction?.(compactedMessages);
+        if (this.memory && this.sessionId) {
+          this.memory.appendEvent({
+            sessionId: this.sessionId,
+            turnId,
+            eventType: "compaction",
+            payload: { compactedCount: compactedMessages },
+          });
+        }
       }
     }
 
@@ -243,8 +307,18 @@ export class AgentRuntime {
       if (completion.toolCalls.length === 0) {
         finalResponse = stripStructuredTags(completion.content);
         this.history.push({ role: "assistant", content: finalResponse });
+        if (/\b(because|chose|reason|instead of|approach)\b/i.test(finalResponse)) {
+          this.referents.lastDecisions.unshift(finalResponse.slice(0, 180));
+          if (this.referents.lastDecisions.length > 4) this.referents.lastDecisions.pop();
+        }
         if (this.memory && this.sessionId) {
           this.memory.appendSessionMessage(this.sessionId, "assistant", finalResponse);
+          this.memory.appendEvent({
+            sessionId: this.sessionId,
+            turnId,
+            eventType: "assistant_message",
+            payload: { text: finalResponse },
+          });
           if (stepsExecuted > 0) {
             consolidateMemory(this.memory, {
               layer: "episodic",
@@ -353,6 +427,30 @@ export class AgentRuntime {
       trace.bashCalls++;
       trace.bashLatencyMs += Date.now() - bashStart;
       callbacks.onCommandResult?.(call, result);
+
+      updateReferentsFromBash(
+        this.referents,
+        call.command,
+        result.truncatedStdout,
+        result.exitCode,
+        process.cwd(),
+        evaluation.resolvedPaths
+      );
+
+      if (this.memory && this.sessionId) {
+        this.memory.appendEvent({
+          sessionId: this.sessionId,
+          turnId,
+          eventType: "bash_result",
+          payload: {
+            command: call.command,
+            exitCode: result.exitCode,
+            durationMs: result.durationMs,
+            stdoutPreview: result.truncatedStdout.slice(0, 1500),
+            resolvedPaths: evaluation.resolvedPaths,
+          },
+        });
+      }
 
       let archiveId: string | undefined;
       if (this.memory && (result.stdout.length > 4096 || result.stderr.length > 1024)) {
