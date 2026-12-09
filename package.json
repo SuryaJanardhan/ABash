@@ -1,0 +1,22 @@
+{
+  "name": "abash",
+  "version": "0.1.0",
+  "description": "Personal Linux-native autonomous Bash-only AI agent powered by Cloudflare Workers AI",
+  "type": "module",
+  "bin": {
+    "abash": "./dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "start": "node dist/src/cli.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
