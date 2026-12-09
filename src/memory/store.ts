@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDir, getDataDir } from "../config/index.js";
+import { extractEntities } from "../agent/complexity.js";
 import { scrubSecrets } from "../security/policy.js";
 import {
   bufferToEmbedding,
@@ -10,16 +11,30 @@ import {
   embeddingToBuffer,
 } from "./embedder.js";
 
-export type MemoryLayer = "working" | "session" | "long_term" | "episodic" | "semantic";
+export type MemoryLayer =
+  | "working"
+  | "session"
+  | "long_term"
+  | "episodic"
+  | "semantic"
+  | "procedural";
+
+export type MemorySensitivity = "public" | "internal" | "sensitive";
 
 export interface MemoryRecord {
   id: string;
   layer: MemoryLayer;
   content: string;
   tags: string;
+  entities: string;
   importance: number;
+  confidence: number;
+  sensitivity: MemorySensitivity;
   osContext: string;
   sessionId: string | null;
+  supersededBy: string | null;
+  lastVerifiedAt: string;
+  expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -44,6 +59,17 @@ export interface SessionMessageRecord {
   sessionId: string;
   role: string;
   content: string;
+  createdAt: string;
+}
+
+export interface ExecutionArchiveRecord {
+  id: string;
+  sessionId: string | null;
+  command: string;
+  exitCode: number | null;
+  durationMs: number;
+  stdout: string;
+  stderr: string;
   createdAt: string;
 }
 
@@ -87,12 +113,29 @@ export class MemoryStore {
         layer TEXT NOT NULL,
         content TEXT NOT NULL,
         tags TEXT NOT NULL DEFAULT '',
+        entities TEXT NOT NULL DEFAULT '',
         importance REAL NOT NULL DEFAULT 0.5,
+        confidence REAL NOT NULL DEFAULT 0.7,
+        sensitivity TEXT NOT NULL DEFAULT 'internal',
         os_context TEXT NOT NULL DEFAULT '',
         session_id TEXT,
+        superseded_by TEXT,
+        last_verified_at TEXT NOT NULL DEFAULT '',
+        expires_at TEXT,
         embedding BLOB NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS executions (
+        id TEXT PRIMARY KEY,
+        session_id TEXT,
+        command TEXT NOT NULL,
+        exit_code INTEGER,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        stdout TEXT NOT NULL DEFAULT '',
+        stderr TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
       );
 
       CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
@@ -116,6 +159,23 @@ export class MemoryStore {
         INSERT INTO memories_fts(rowid, id, content, tags) VALUES (new.rowid, new.id, new.content, new.tags);
       END;
     `);
+
+    // Migrate older DBs safely by adding new columns if missing
+    const cols = this.db.prepare(`PRAGMA table_info(memories)`).all() as Array<{ name: string }>;
+    const existing = new Set(cols.map((c) => c.name));
+    const migrations: Array<[string, string]> = [
+      ["entities", "TEXT NOT NULL DEFAULT ''"],
+      ["confidence", "REAL NOT NULL DEFAULT 0.7"],
+      ["sensitivity", "TEXT NOT NULL DEFAULT 'internal'"],
+      ["superseded_by", "TEXT"],
+      ["last_verified_at", "TEXT NOT NULL DEFAULT ''"],
+      ["expires_at", "TEXT"],
+    ];
+    for (const [col, def] of migrations) {
+      if (!existing.has(col)) {
+        this.db.exec(`ALTER TABLE memories ADD COLUMN ${col} ${def}`);
+      }
+    }
   }
 
   public close(): void {
@@ -126,47 +186,101 @@ export class MemoryStore {
     layer: MemoryLayer;
     content: string;
     tags?: string;
+    entities?: string[];
     importance?: number;
+    confidence?: number;
+    sensitivity?: MemorySensitivity;
     osContext?: string;
     sessionId?: string | null;
+    expiresAt?: string | null;
   }): MemoryRecord {
     const cleanContent = scrubSecrets(input.content.trim());
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const tags = input.tags ?? "";
+    const entitiesList = input.entities ?? extractEntities(`${cleanContent} ${tags}`);
+    const entities = entitiesList.join(",");
     const importance = Math.max(0, Math.min(1, input.importance ?? 0.5));
+    const confidence = Math.max(0, Math.min(1, input.confidence ?? 0.75));
+    const sensitivity: MemorySensitivity = input.sensitivity ?? "internal";
     const osContext = input.osContext ?? "";
     const sessionId = input.sessionId ?? null;
-    const emb = embeddingToBuffer(computeLocalEmbedding(`${cleanContent} ${tags}`));
+    const expiresAt = input.expiresAt ?? null;
+    const emb = embeddingToBuffer(computeLocalEmbedding(`${cleanContent} ${tags} ${entities}`));
 
     this.db
       .prepare(
-        `INSERT INTO memories (id, layer, content, tags, importance, os_context, session_id, embedding, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO memories (id, layer, content, tags, entities, importance, confidence, sensitivity, os_context, session_id, superseded_by, last_verified_at, expires_at, embedding, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
       )
-      .run(id, input.layer, cleanContent, tags, importance, osContext, sessionId, emb, now, now);
+      .run(
+        id,
+        input.layer,
+        cleanContent,
+        tags,
+        entities,
+        importance,
+        confidence,
+        sensitivity,
+        osContext,
+        sessionId,
+        now,
+        expiresAt,
+        emb,
+        now,
+        now
+      );
 
     return {
       id,
       layer: input.layer,
       content: cleanContent,
       tags,
+      entities,
       importance,
+      confidence,
+      sensitivity,
       osContext,
       sessionId,
+      supersededBy: null,
+      lastVerifiedAt: now,
+      expiresAt,
       createdAt: now,
       updatedAt: now,
     };
   }
 
-  public listMemories(layer?: MemoryLayer, limit = 50): MemoryRecord[] {
-    const sql = layer
-      ? `SELECT id, layer, content, tags, importance, os_context, session_id, created_at, updated_at FROM memories WHERE layer = ? ORDER BY updated_at DESC LIMIT ?`
-      : `SELECT id, layer, content, tags, importance, os_context, session_id, created_at, updated_at FROM memories ORDER BY updated_at DESC LIMIT ?`;
+  public supersedeMemory(oldId: string, newId: string): void {
+    this.db
+      .prepare(`UPDATE memories SET superseded_by = ?, updated_at = ? WHERE id = ?`)
+      .run(newId, new Date().toISOString(), oldId);
+  }
 
-    const rows = (layer
-      ? this.db.prepare(sql).all(layer, limit)
-      : this.db.prepare(sql).all(limit)) as Array<Record<string, unknown>>;
+  public reinforceMemory(id: string, boost = 0.08): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE memories SET importance = MIN(1.0, importance + ?), last_verified_at = ?, updated_at = ? WHERE id = ?`
+      )
+      .run(boost, now, now, id);
+  }
+
+  public listMemories(layer?: MemoryLayer, limit = 50, includeSuperseded = false): MemoryRecord[] {
+    const whereParts: string[] = [];
+    const params: Array<string | number> = [];
+    if (layer) {
+      whereParts.push("layer = ?");
+      params.push(layer);
+    }
+    if (!includeSuperseded) {
+      whereParts.push("superseded_by IS NULL");
+    }
+    const where = whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
+    params.push(limit);
+
+    const rows = this.db
+      .prepare(`SELECT * FROM memories ${where} ORDER BY updated_at DESC LIMIT ?`)
+      .all(...params) as Array<Record<string, unknown>>;
 
     return rows.map(mapMemoryRow);
   }
@@ -174,12 +288,13 @@ export class MemoryStore {
   public updateMemory(id: string, content: string, tags?: string): boolean {
     const clean = scrubSecrets(content.trim());
     const now = new Date().toISOString();
-    const emb = embeddingToBuffer(computeLocalEmbedding(`${clean} ${tags ?? ""}`));
+    const entities = extractEntities(`${clean} ${tags ?? ""}`).join(",");
+    const emb = embeddingToBuffer(computeLocalEmbedding(`${clean} ${tags ?? ""} ${entities}`));
     const res = this.db
       .prepare(
-        `UPDATE memories SET content = ?, tags = COALESCE(?, tags), embedding = ?, updated_at = ? WHERE id = ?`
+        `UPDATE memories SET content = ?, tags = COALESCE(?, tags), entities = ?, embedding = ?, last_verified_at = ?, updated_at = ? WHERE id = ?`
       )
-      .run(clean, tags ?? null, emb, now, id);
+      .run(clean, tags ?? null, entities, emb, now, now, id);
     return Number(res.changes) > 0;
   }
 
@@ -189,76 +304,167 @@ export class MemoryStore {
   }
 
   public exportMemories(): MemoryRecord[] {
-    return this.listMemories(undefined, 10_000);
+    return this.listMemories(undefined, 10_000, true);
   }
 
   /**
-   * Hybrid RAG retrieval combining FTS5 keyword matches, local vector cosine similarity,
-   * recency decay, importance weighting, and OS context match.
+   * Hybrid RAG with Reciprocal Rank Fusion (RRF) combining:
+   * 1. FTS5 BM25 keyword rank
+   * 2. Vector cosine similarity rank
+   * 3. Entity overlap rank
+   * Excludes expired, superseded, and sensitive records by default.
    */
   public retrieveMemories(
     query: string,
-    options: { limit?: number; currentOs?: string; layers?: MemoryLayer[] } = {}
+    options: {
+      limit?: number;
+      currentOs?: string;
+      layers?: MemoryLayer[];
+      entities?: string[];
+      includeSensitive?: boolean;
+    } = {}
   ): ScoredMemory[] {
-    const limit = options.limit ?? 5;
+    const limit = options.limit ?? 4;
     const queryVec = computeLocalEmbedding(query);
+    const queryEntities = new Set(
+      (options.entities ?? extractEntities(query)).map((e) => e.toLowerCase())
+    );
 
-    const ftsScores = new Map<string, number>();
+    const ftsRanks = new Map<string, number>();
     const tokens = query
       .toLowerCase()
-      .replace(/[^a-z0-9_]+/g, " ")
+      .replace(/[^a-z0-9_./-]+/g, " ")
       .trim()
       .split(/\s+/)
       .filter((t) => t.length >= 2)
       .slice(0, 8);
 
     if (tokens.length > 0) {
-      const ftsQuery = tokens.map((t) => `"${t}"*`).join(" OR ");
+      const ftsQuery = tokens.map((t) => `"${t.replace(/"/g, "")}"*`).join(" OR ");
       try {
         const ftsRows = this.db
-          .prepare(`SELECT id, bm25(memories_fts) AS rank FROM memories_fts WHERE memories_fts MATCH ? LIMIT 40`)
-          .all(ftsQuery) as Array<{ id: string; rank: number }>;
-        for (const r of ftsRows) {
-          ftsScores.set(r.id, 1 / (1 + Math.abs(Number(r.rank))));
-        }
+          .prepare(`SELECT id FROM memories_fts WHERE memories_fts MATCH ? ORDER BY bm25(memories_fts) LIMIT 40`)
+          .all(ftsQuery) as Array<{ id: string }>;
+        ftsRows.forEach((r, idx) => ftsRanks.set(r.id, idx + 1));
       } catch {
-        // Ignore FTS syntax edge cases
+        // ignore FTS syntax edge cases
       }
     }
 
+    const nowIso = new Date().toISOString();
     const candidates = this.db
       .prepare(
-        `SELECT id, layer, content, tags, importance, os_context, session_id, embedding, created_at, updated_at
-         FROM memories ORDER BY updated_at DESC LIMIT 400`
+        `SELECT * FROM memories
+         WHERE superseded_by IS NULL
+           AND (expires_at IS NULL OR expires_at > ?)
+         ORDER BY updated_at DESC LIMIT 400`
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(nowIso) as Array<Record<string, unknown>>;
 
-    const nowMs = Date.now();
-    const scored: ScoredMemory[] = [];
-
+    const vecList: Array<{ rec: MemoryRecord; sim: number; entityHits: number }> = [];
     for (const row of candidates) {
       const rec = mapMemoryRow(row);
       if (options.layers && !options.layers.includes(rec.layer)) continue;
+      if (!options.includeSensitive && rec.sensitivity === "sensitive") continue;
 
       const vec = bufferToEmbedding(row.embedding as Uint8Array);
       const sim = Math.max(0, cosineSimilarity(queryVec, vec));
-      const fts = ftsScores.get(rec.id) ?? 0;
+      const recEntities = rec.entities
+        .split(",")
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean);
+      let entityHits = 0;
+      for (const qe of queryEntities) {
+        if (recEntities.some((re) => re.includes(qe) || qe.includes(re))) entityHits++;
+      }
+      vecList.push({ rec, sim, entityHits });
+    }
 
-      const ageDays = Math.max(0, (nowMs - new Date(rec.updatedAt).getTime()) / (1000 * 60 * 60 * 24));
-      const recency = 1 / (1 + ageDays / 30);
-      const osBoost =
-        options.currentOs && rec.osContext && rec.osContext.toLowerCase().includes(options.currentOs.toLowerCase())
-          ? 0.08
+    vecList.sort((a, b) => b.sim - a.sim);
+    const vecRanks = new Map<string, number>();
+    vecList.forEach((item, idx) => {
+      if (item.sim > 0.08) vecRanks.set(item.rec.id, idx + 1);
+    });
+
+    const k = 60;
+    const scored: ScoredMemory[] = [];
+    for (const item of vecList) {
+      const rFts = ftsRanks.get(item.rec.id);
+      const rVec = vecRanks.get(item.rec.id);
+      if (!rFts && !rVec && item.entityHits === 0) continue;
+
+      let rrf = 0;
+      if (rFts) rrf += 1 / (k + rFts);
+      if (rVec) rrf += 1 / (k + rVec);
+      if (item.entityHits > 0) rrf += 0.015 * item.entityHits;
+
+      const osMatch =
+        options.currentOs &&
+        item.rec.osContext &&
+        item.rec.osContext.toLowerCase().includes(options.currentOs.toLowerCase())
+          ? 0.005
           : 0;
 
-      const score = sim * 0.45 + fts * 0.3 + rec.importance * 0.15 + recency * 0.1 + osBoost;
-      if (score > 0.12 || fts > 0) {
-        scored.push({ ...rec, score });
-      }
+      const score = rrf + item.rec.importance * 0.01 + item.rec.confidence * 0.005 + osMatch;
+      scored.push({ ...item.rec, score });
     }
 
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, limit);
+  }
+
+  public archiveExecution(input: {
+    sessionId: string | null;
+    command: string;
+    exitCode: number | null;
+    durationMs: number;
+    stdout: string;
+    stderr: string;
+    maxRetained?: number;
+  }): string {
+    const id = crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO executions (id, session_id, command, exit_code, duration_ms, stdout, stderr, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.sessionId,
+        input.command,
+        input.exitCode,
+        input.durationMs,
+        scrubSecrets(input.stdout.slice(0, 200_000)),
+        scrubSecrets(input.stderr.slice(0, 64_000)),
+        now
+      );
+
+    const keep = input.maxRetained ?? 200;
+    this.db
+      .prepare(
+        `DELETE FROM executions WHERE id NOT IN (SELECT id FROM executions ORDER BY created_at DESC LIMIT ?)`
+      )
+      .run(keep);
+
+    return id;
+  }
+
+  public getExecution(id: string): ExecutionArchiveRecord | null {
+    const row = this.db.prepare(`SELECT * FROM executions WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      sessionId: row.session_id ? String(row.session_id) : null,
+      command: String(row.command),
+      exitCode: row.exit_code === null ? null : Number(row.exit_code),
+      durationMs: Number(row.duration_ms),
+      stdout: String(row.stdout),
+      stderr: String(row.stderr),
+      createdAt: String(row.created_at),
+    };
   }
 
   public createSession(title: string, cwd: string): SessionRecord {
@@ -384,9 +590,15 @@ function mapMemoryRow(r: Record<string, unknown>): MemoryRecord {
     layer: String(r.layer) as MemoryLayer,
     content: String(r.content),
     tags: String(r.tags ?? ""),
+    entities: String(r.entities ?? ""),
     importance: Number(r.importance ?? 0.5),
+    confidence: Number(r.confidence ?? 0.7),
+    sensitivity: (String(r.sensitivity ?? "internal") as MemorySensitivity),
     osContext: String(r.os_context ?? ""),
     sessionId: r.session_id ? String(r.session_id) : null,
+    supersededBy: r.superseded_by ? String(r.superseded_by) : null,
+    lastVerifiedAt: String(r.last_verified_at ?? r.updated_at ?? ""),
+    expiresAt: r.expires_at ? String(r.expires_at) : null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };

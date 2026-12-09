@@ -1,0 +1,71 @@
+export type TaskComplexity = "simple" | "moderate" | "complex";
+
+export interface ComplexityAssessment {
+  complexity: TaskComplexity;
+  needsMemory: boolean;
+  needsSkills: boolean;
+  entities: string[];
+  reason: string;
+}
+
+const SIMPLE_PATTERNS = [
+  /^(?:check|show|get|what(?:'s| is)?|print|display)\s+(?:my\s+)?(?:free\s+|available\s+|current\s+)?(?:ram|memory|disk|space|cpu|uptime|kernel|uname|pwd|cwd|whoami|date|ip|hostname)/i,
+  /^(?:list|ls)\s+(?:files|dirs|directories)?\s*(?:in\s+)?[^\s]*$/i,
+  /^(?:create|make|mkdir)\s+(?:a\s+)?(?:dir|directory|folder)\s+\S+$/i,
+  /^(?:hi|hello|hey|thanks|thank you)[!.]?$/i,
+];
+
+const COMPLEX_SIGNALS = [
+  /\b(fix|troubleshoot|diagnose|debug|broken|failing|failed|not working|conflict|crash|error|why is|investigate|repair|recover|restore)\b/i,
+  /\b(like last time|last month|yesterday|previous|before|setup|configure|systemd|service|docker|bluetooth|audio|pipewire|driver|permission)\b/i,
+];
+
+export function extractEntities(text: string): string[] {
+  const entities = new Set<string>();
+  const pathMatches = text.match(/(?:~|\/[A-Za-z0-9._-]+)(?:\/[A-Za-z0-9._-]+)*/g);
+  if (pathMatches) {
+    for (const p of pathMatches) entities.add(p);
+  }
+
+  const techMatches = text.match(
+    /\b(?:apt|flatpak|snap|docker|systemd|systemctl|pipewire|pulseaudio|bluetooth|nginx|apache|postgres|node|python3?|git|ssh|ufw|gsettings|trash|downloads|documents|desktop)\b/gi
+  );
+  if (techMatches) {
+    for (const t of techMatches) entities.add(t.toLowerCase());
+  }
+
+  return Array.from(entities).slice(0, 12);
+}
+
+export function classifyTaskComplexity(userInput: string): ComplexityAssessment {
+  const trimmed = userInput.trim();
+  const entities = extractEntities(trimmed);
+
+  if (COMPLEX_SIGNALS.some((re) => re.test(trimmed)) || trimmed.length > 160) {
+    return {
+      complexity: "complex",
+      needsMemory: true,
+      needsSkills: true,
+      entities,
+      reason: "Multi-step diagnostic, historical, or troubleshooting intent",
+    };
+  }
+
+  if (SIMPLE_PATTERNS.some((re) => re.test(trimmed)) && trimmed.length < 90) {
+    return {
+      complexity: "simple",
+      needsMemory: false,
+      needsSkills: false,
+      entities,
+      reason: "Single-step deterministic status or directory check",
+    };
+  }
+
+  return {
+    complexity: "moderate",
+    needsMemory: /remember|prefer|project|config|last|usual|before/i.test(trimmed) || entities.length > 0,
+    needsSkills: true,
+    entities,
+    reason: "Standard OS or file operation requiring targeted context",
+  };
+}

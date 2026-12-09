@@ -3,6 +3,7 @@ import path from "node:path";
 import React, { useRef, useState } from "react";
 import { Box, Static, Text, useApp, useInput, useStdout } from "ink";
 import { AgentRuntime, ApprovalChoice } from "../agent/runtime.js";
+import { formatTraceSummary } from "../agent/trace.js";
 import { getDataDir, saveConfig } from "../config/index.js";
 import { AbashConfig, DEFAULT_CONFIG } from "../config/types.js";
 import { MemoryLayer, MemoryStore } from "../memory/store.js";
@@ -214,6 +215,7 @@ export const App: React.FC<AppProps> = ({
   const [phase, setPhase] = useState<UiPhase>("idle");
   const [busyStartMs, setBusyStartMs] = useState(0);
   const [expandOutputs, setExpandOutputs] = useState(false);
+  const [showTrace, setShowTrace] = useState(false);
 
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [approvalCursor, setApprovalCursor] = useState(0);
@@ -330,6 +332,14 @@ export const App: React.FC<AppProps> = ({
       setActivePanel("inspect");
       return;
     }
+    if (trimmed === "/trace") {
+      setShowTrace((v) => {
+        const next = !v;
+        appendFeed({ kind: "status", text: `Developer trace ${next ? "enabled" : "disabled"}.` });
+        return next;
+      });
+      return;
+    }
 
     appendFeed({ kind: "user", text: trimmed });
     setPhase("thinking");
@@ -411,6 +421,11 @@ export const App: React.FC<AppProps> = ({
           },
           onStatus: (msg) => appendFeed({ kind: "status", text: msg }),
           onCompaction: (n) => appendFeed({ kind: "status", text: `Auto-compacted ${n} messages.` }),
+          onTrace: (t) => {
+            if (showTrace) {
+              appendFeed({ kind: "status", text: formatTraceSummary(t) });
+            }
+          },
         },
         ac.signal
       );

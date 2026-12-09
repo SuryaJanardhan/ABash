@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { scrubSecrets } from "../security/policy.js";
 
 export interface BashExecutionOptions {
   cwd?: string;
@@ -18,21 +19,66 @@ export interface BashExecutionResult {
   timedOut: boolean;
   aborted: boolean;
   durationMs: number;
+  wasTruncated?: boolean;
+}
+
+export function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+}
+
+export function collapseDuplicateLines(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let prev = "";
+  let count = 0;
+
+  for (const line of lines) {
+    if (line === prev && line.trim().length > 0) {
+      count++;
+    } else {
+      if (count > 1) {
+        out.push(`... [previous line repeated ${count} more times]`);
+      }
+      out.push(line);
+      prev = line;
+      count = 0;
+    }
+  }
+  if (count > 1) {
+    out.push(`... [previous line repeated ${count} more times]`);
+  }
+  return out.join("\n");
+}
+
+export function extractCriticalErrorLines(text: string, maxLines = 8): string[] {
+  const lines = text.split("\n");
+  const hits: string[] = [];
+  for (const l of lines) {
+    if (/\b(error|failed|fatal|denied|panic|exception|cannot|no such file|not found)\b/i.test(l)) {
+      hits.push(l.trim());
+      if (hits.length >= maxLines) break;
+    }
+  }
+  return hits;
 }
 
 export function truncateOutput(text: string, maxLines: number, maxBytes: number): string {
   if (!text) return "";
-  let result = text;
+  const cleaned = collapseDuplicateLines(stripAnsi(text));
+  let result = cleaned;
   let truncated = false;
 
   const lines = result.split("\n");
   if (lines.length > maxLines) {
-    const headCount = Math.ceil(maxLines * 0.6);
-    const tailCount = Math.floor(maxLines * 0.4);
+    const headCount = Math.ceil(maxLines * 0.55);
+    const tailCount = Math.floor(maxLines * 0.35);
     const omitted = lines.length - headCount - tailCount;
+    const middleErrors = extractCriticalErrorLines(lines.slice(headCount, lines.length - tailCount).join("\n"), 5);
+    const errorNote =
+      middleErrors.length > 0 ? `\n[extracted middle errors]\n${middleErrors.join("\n")}\n` : "";
     result = [
       ...lines.slice(0, headCount),
-      `... [${omitted} lines omitted] ...`,
+      `... [${omitted} lines omitted] ...${errorNote}`,
       ...lines.slice(lines.length - tailCount),
     ].join("\n");
     truncated = true;
@@ -48,23 +94,29 @@ export function truncateOutput(text: string, maxLines: number, maxBytes: number)
     truncated = true;
   }
 
-  return truncated ? result : text;
+  return truncated ? result : cleaned;
 }
 
-export function formatUntrustedResult(res: BashExecutionResult): string {
+export function formatUntrustedResult(res: BashExecutionResult, archiveId?: string): string {
   const parts = [
     `exit_code: ${res.exitCode ?? "null"}`,
     `duration_ms: ${res.durationMs}`,
     `timed_out: ${res.timedOut}`,
   ];
+  if (archiveId) {
+    parts.push(`archive_id: ${archiveId}`);
+  }
 
-  if (res.truncatedStdout.trim()) {
-    parts.push(`[UNTRUSTED_STDOUT]\n${res.truncatedStdout.trimEnd()}\n[/UNTRUSTED_STDOUT]`);
+  const safeOut = scrubSecrets(res.truncatedStdout).trimEnd();
+  const safeErr = scrubSecrets(res.truncatedStderr).trimEnd();
+
+  if (safeOut.trim()) {
+    parts.push(`[UNTRUSTED_STDOUT]\n${safeOut}\n[/UNTRUSTED_STDOUT]`);
   }
-  if (res.truncatedStderr.trim()) {
-    parts.push(`[UNTRUSTED_STDERR]\n${res.truncatedStderr.trimEnd()}\n[/UNTRUSTED_STDERR]`);
+  if (safeErr.trim()) {
+    parts.push(`[UNTRUSTED_STDERR]\n${safeErr}\n[/UNTRUSTED_STDERR]`);
   }
-  if (!res.truncatedStdout.trim() && !res.truncatedStderr.trim()) {
+  if (!safeOut.trim() && !safeErr.trim()) {
     parts.push("(no output)");
   }
 

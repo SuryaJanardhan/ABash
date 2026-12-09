@@ -2,10 +2,12 @@ import { ChatMessage } from "../provider/cloudflare.js";
 
 export interface TaskState {
   objective: string;
-  decisions: string[];
+  constraints: string[];
+  verifiedFacts: string[];
   importantPaths: string[];
   completedSteps: string[];
   unresolvedErrors: string[];
+  archivedExecutionIds: string[];
 }
 
 export interface CompactionResult {
@@ -27,17 +29,21 @@ export function extractTaskState(messages: ChatMessage[], prior?: TaskState): Ta
   const state: TaskState = prior
     ? {
         objective: prior.objective,
-        decisions: [...prior.decisions],
+        constraints: [...prior.constraints],
+        verifiedFacts: [...prior.verifiedFacts],
         importantPaths: [...prior.importantPaths],
         completedSteps: [...prior.completedSteps],
         unresolvedErrors: [...prior.unresolvedErrors],
+        archivedExecutionIds: [...prior.archivedExecutionIds],
       }
     : {
         objective: "",
-        decisions: [],
+        constraints: [],
+        verifiedFacts: [],
         importantPaths: [],
         completedSteps: [],
         unresolvedErrors: [],
+        archivedExecutionIds: [],
       };
 
   const pathRegex = /(?:~|\/[A-Za-z0-9._-]+)(?:\/[A-Za-z0-9._-]+)*/g;
@@ -57,6 +63,11 @@ export function extractTaskState(messages: ChatMessage[], prior?: TaskState): Ta
           }
         }
       }
+      const archMatch = msg.content.match(/archive_id:\s*([a-z0-9-]+)/i);
+      if (archMatch && !state.archivedExecutionIds.includes(archMatch[1])) {
+        state.archivedExecutionIds.push(archMatch[1]);
+      }
+
       if (/exit_code:\s*0/.test(msg.content) && msg.role === "tool") {
         state.completedSteps.push(`Step ${state.completedSteps.length + 1}: command succeeded`);
       } else if (/exit_code:\s*[1-9]/.test(msg.content)) {
@@ -84,8 +95,9 @@ export function extractTaskState(messages: ChatMessage[], prior?: TaskState): Ta
 }
 
 /**
- * Compacts older turns into a structured state + incremental summary,
- * keeping the system prompt and the most recent `keepRecent` messages intact.
+ * Loss-aware context compaction:
+ * Preserves structured TaskState, archive IDs, paths, and unresolved errors
+ * independently from natural-language summaries, avoiding summary-of-summary drift.
  */
 export function compactMessages(
   messages: ChatMessage[],
@@ -110,14 +122,15 @@ export function compactMessages(
   const summaryLines = [
     "[COMPACTED_CONTEXT]",
     `Objective: ${taskState.objective || "N/A"}`,
-    taskState.importantPaths.length > 0
-      ? `Paths: ${taskState.importantPaths.join(", ")}`
-      : "",
+    taskState.importantPaths.length > 0 ? `Paths: ${taskState.importantPaths.join(", ")}` : "",
     taskState.completedSteps.length > 0
       ? `Completed: ${taskState.completedSteps.slice(-6).join(" | ")}`
       : "",
     taskState.unresolvedErrors.length > 0
       ? `Errors: ${taskState.unresolvedErrors.slice(-4).join(" | ")}`
+      : "",
+    taskState.archivedExecutionIds.length > 0
+      ? `ArchivedOutputs: ${taskState.archivedExecutionIds.slice(-6).join(", ")}`
       : "",
   ].filter(Boolean);
 

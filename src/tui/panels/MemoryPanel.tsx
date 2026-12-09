@@ -6,6 +6,7 @@ import { DesignTokens } from "../tokens.js";
 export const MEMORY_LAYERS: Array<MemoryLayer | "all"> = [
   "all",
   "episodic",
+  "procedural",
   "long_term",
   "semantic",
   "working",

@@ -24,6 +24,7 @@ import {
 } from "./sessions/runtimeState.js";
 import { loadAllSkills } from "./skills/loader.js";
 import { App } from "./tui/App.js";
+import { formatTraceSummary } from "./agent/trace.js";
 
 const useColor = !process.env.NO_COLOR && process.env.TERM !== "dumb" && Boolean(process.stdout.isTTY);
 const ANSI = {
@@ -165,7 +166,7 @@ async function runModels(): Promise<void> {
   }
 }
 
-async function runHeadlessPrompt(prompt: string): Promise<void> {
+async function runHeadlessPrompt(prompt: string, inspect = false): Promise<void> {
   const config = loadConfig();
   const creds = loadCredentials();
   const tracker = new UsageTracker();
@@ -210,6 +211,9 @@ async function runHeadlessPrompt(prompt: string): Promise<void> {
       process.stdout.write("\n");
     } else if (res.finalResponse) {
       console.log(`\n${res.finalResponse}`);
+    }
+    if (inspect) {
+      console.log(`\n${ANSI.dim}${formatTraceSummary(res.trace)}${ANSI.reset}`);
     }
   } catch (err) {
     if (err instanceof QuotaExhaustedError) {
@@ -443,7 +447,9 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd === "-p" && args[1]) {
-    await runHeadlessPrompt(args.slice(1).join(" "));
+    const inspect = args.includes("--inspect");
+    const promptParts = args.slice(1).filter((a) => a !== "--inspect");
+    await runHeadlessPrompt(promptParts.join(" "), inspect);
     return;
   }
   if (cmd === "--help" || cmd === "-h" || cmd === "help") {

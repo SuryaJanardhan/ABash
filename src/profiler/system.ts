@@ -152,3 +152,8 @@ export function selectRelevantProfileContext(query: string, profile: SystemProfi
 
   return lines.join("\n");
 }
+
+export function getDynamicSystemSnapshot(): string {
+  const freeRamGb = Math.round((os.freemem() / 1024 ** 3) * 10) / 10;
+  return `cwd=${process.cwd()}, free_ram=${freeRamGb}GiB, load=${os.loadavg()[0].toFixed(2)}`;
+}
