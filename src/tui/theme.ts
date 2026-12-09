@@ -9,19 +9,21 @@ export interface TuiTheme {
   muted: string;
   text: string;
   border: string;
+  userAccent: string;
 }
 
 export const DARK_THEME: TuiTheme = {
   name: "dark",
-  primary: "cyan",
-  accent: "magenta",
-  success: "green",
-  warning: "yellow",
-  error: "red",
+  primary: "cyanBright",
+  accent: "magentaBright",
+  success: "greenBright",
+  warning: "yellowBright",
+  error: "redBright",
   command: "blueBright",
   muted: "gray",
   text: "white",
-  border: "cyan",
+  border: "gray",
+  userAccent: "cyan",
 };
 
 export const LIGHT_THEME: TuiTheme = {
@@ -34,7 +36,8 @@ export const LIGHT_THEME: TuiTheme = {
   command: "blue",
   muted: "gray",
   text: "black",
-  border: "blue",
+  border: "gray",
+  userAccent: "blue",
 };
 
 export function getTheme(name: "dark" | "light"): TuiTheme {

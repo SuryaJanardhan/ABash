@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Box, Text, useApp, useInput } from "ink";
+import { Box, Static, Text, useApp, useInput } from "ink";
 import { AgentRuntime, ApprovalChoice } from "../agent/runtime.js";
 import { saveConfig } from "../config/index.js";
 import { AbashConfig } from "../config/types.js";
@@ -11,15 +11,17 @@ import {
   PolicyEvaluation,
 } from "../security/policy.js";
 import { loadAllSkills } from "../skills/loader.js";
-import { getTheme } from "./theme.js";
+import { highlightBashTokens, parseMarkdownLines, StyledSpan } from "./highlight.js";
+import { getTheme, TuiTheme } from "./theme.js";
 
 interface FeedItem {
   id: string;
-  kind: "user" | "assistant" | "command" | "status" | "error";
+  kind: "banner" | "user" | "assistant" | "command" | "status" | "error";
   text: string;
   detail?: string;
   exitCode?: number | null;
   durationMs?: number;
+  expanded?: boolean;
 }
 
 interface PendingApproval {
@@ -47,8 +49,167 @@ export interface AppProps {
   osLabel: string;
 }
 
-const SPINNER_FRAMES = ["|", "/", "-", "\\"];
+const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const PERM_MODES: PermissionMode[] = ["always", "ask", "session", "deny"];
+const APPROVAL_OPTIONS: Array<{ key: string; label: string; choice: ApprovalChoice; color: string }> = [
+  { key: "y", label: "Allow once", choice: "once", color: "greenBright" },
+  { key: "s", label: "Allow for this session", choice: "session", color: "cyanBright" },
+  { key: "a", label: "Always allow this capability", choice: "always", color: "yellowBright" },
+  { key: "n", label: "Deny", choice: "deny", color: "redBright" },
+];
+
+const SLASH_COMMANDS = [
+  { cmd: "/permissions", desc: "Manage capability access rules" },
+  { cmd: "/model", desc: "Switch fast or reasoning model" },
+  { cmd: "/memory", desc: "Browse or delete local memories" },
+  { cmd: "/sessions", desc: "View recent saved sessions" },
+  { cmd: "/skills", desc: "Inspect loaded Linux skills" },
+  { cmd: "/settings", desc: "Toggle theme and inspect limits" },
+  { cmd: "/compact", desc: "Compact older context messages" },
+  { cmd: "/usage", desc: "Show Cloudflare Neuron usage" },
+  { cmd: "/theme", desc: "Switch dark / light theme" },
+  { cmd: "/clear", desc: "Reset current conversation" },
+  { cmd: "/help", desc: "Show keyboard & command help" },
+  { cmd: "/exit", desc: "Exit ABash" },
+];
+
+function renderSpans(spans: StyledSpan[], fallbackColor?: string): React.ReactNode {
+  return spans.map((s, i) => (
+    <Text
+      key={i}
+      color={s.color ?? fallbackColor}
+      bold={s.bold}
+      dimColor={s.dim}
+      italic={s.italic}
+    >
+      {s.text}
+    </Text>
+  ));
+}
+
+function renderQuotaBar(used: number, limit: number): string {
+  const width = 10;
+  const ratio = Math.max(0, Math.min(1, used / Math.max(1, limit)));
+  const filled = Math.round(ratio * width);
+  return "█".repeat(filled) + "░".repeat(width - filled);
+}
+
+const StaticFeedItem: React.FC<{
+  item: FeedItem;
+  theme: TuiTheme;
+  osLabel: string;
+  sessionId: string;
+  activeModel: string;
+  activeTier: string;
+  cwd: string;
+}> = ({ item, theme, osLabel, sessionId, activeModel, activeTier, cwd }) => {
+  if (item.kind === "banner") {
+    return (
+      <Box flexDirection="column" marginBottom={1}>
+        <Box borderStyle="round" borderColor={theme.primary} paddingX={2} paddingY={0} flexDirection="column">
+          <Text bold color={theme.primary}>
+            ABash <Text color={theme.muted}>v0.2.0</Text>{" "}
+            <Text color={theme.accent}>| Linux Native Bash Agent</Text>
+          </Text>
+          <Text color={theme.muted}>
+            OS: <Text color={theme.text}>{osLabel}</Text>  •  Dir: <Text color={theme.text}>{cwd}</Text>
+          </Text>
+          <Text color={theme.muted}>
+            Model: <Text color={theme.primary}>{activeModel}</Text> ({activeTier})  •  Session:{" "}
+            <Text color={theme.accent}>{sessionId}</Text>
+          </Text>
+          <Text color={theme.muted}>
+            Type a task, or <Text color={theme.primary}>/</Text> for commands •{" "}
+            <Text color={theme.primary}>Ctrl+O</Text> expand output •{" "}
+            <Text color={theme.primary}>Ctrl+C</Text> cancel/exit
+          </Text>
+        </Box>
+      </Box>
+    );
+  }
+
+  if (item.kind === "user") {
+    return (
+      <Box marginBottom={1} paddingLeft={0}>
+        <Text color={theme.userAccent} bold>
+          ❯{" "}
+        </Text>
+        <Text bold color={theme.text}>
+          {item.text}
+        </Text>
+      </Box>
+    );
+  }
+
+  if (item.kind === "assistant") {
+    const mdLines = parseMarkdownLines(item.text);
+    return (
+      <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
+        <Text bold color={theme.accent}>
+          ◆ ABash
+        </Text>
+        {mdLines.map((line, idx) => (
+          <Box key={idx} paddingLeft={1}>
+            <Text>{renderSpans(line.spans, theme.text)}</Text>
+          </Box>
+        ))}
+      </Box>
+    );
+  }
+
+  if (item.kind === "command") {
+    const ok = item.exitCode === 0;
+    const cmdSpans = highlightBashTokens(item.text);
+    const lines = (item.detail || "").split("\n");
+    const maxPreview = item.expanded ? 40 : 5;
+    const shown = lines.slice(0, maxPreview);
+    const hiddenCount = Math.max(0, lines.length - maxPreview);
+
+    return (
+      <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
+        <Text>
+          <Text color={theme.muted}>┌─ </Text>
+          <Text color={ok ? theme.success : theme.error} bold>
+            {ok ? "✓" : "✗"} bash
+          </Text>
+          <Text color={theme.muted}> ({item.durationMs ?? 0}ms, exit={item.exitCode ?? "?"})</Text>
+        </Text>
+        <Text>
+          <Text color={theme.muted}>│ $ </Text>
+          {renderSpans(cmdSpans)}
+        </Text>
+        {shown.map((l, idx) => (
+          <Text key={idx} color={ok ? theme.muted : theme.error}>
+            │ {l}
+          </Text>
+        ))}
+        {hiddenCount > 0 && (
+          <Text color={theme.muted} dimColor>
+            │ ... ({hiddenCount} more lines, press Ctrl+O for future runs)
+          </Text>
+        )}
+        <Text color={theme.muted}>└─</Text>
+      </Box>
+    );
+  }
+
+  if (item.kind === "error") {
+    return (
+      <Box marginBottom={1} paddingLeft={1}>
+        <Text color={theme.error} bold>
+          ✗ Error:{" "}
+        </Text>
+        <Text color={theme.error}>{item.text}</Text>
+      </Box>
+    );
+  }
+
+  return (
+    <Box marginBottom={1} paddingLeft={1}>
+      <Text color={theme.warning}>• {item.text}</Text>
+    </Box>
+  );
+};
 
 export const App: React.FC<AppProps> = ({
   agent,
@@ -62,18 +223,28 @@ export const App: React.FC<AppProps> = ({
   const [config, setConfig] = useState<AbashConfig>(initialConfig);
   const theme = getTheme(config.theme);
 
-  const [feed, setFeed] = useState<FeedItem[]>([]);
+  const [feed, setFeed] = useState<FeedItem[]>([
+    { id: "banner_0", kind: "banner", text: "" },
+  ]);
   const [streamingText, setStreamingText] = useState("");
+  const [runningCommand, setRunningCommand] = useState<string | null>(null);
   const [inputValue, setInputValue] = useState("");
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
 
   const [busy, setBusy] = useState(false);
+  const [busyStartMs, setBusyStartMs] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState("0.0");
   const [spinnerIdx, setSpinnerIdx] = useState(0);
   const [expandOutputs, setExpandOutputs] = useState(false);
+
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const [approvalCursor, setApprovalCursor] = useState(0);
+
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   const [panelCursor, setPanelCursor] = useState(0);
+  const [slashCursor, setSlashCursor] = useState(0);
+
   const [contextTokens, setContextTokens] = useState(agent.getContextTokens());
   const [usage, setUsage] = useState(tracker.getUsage());
 
@@ -83,13 +254,18 @@ export const App: React.FC<AppProps> = ({
     if (!busy) return;
     const timer = setInterval(() => {
       setSpinnerIdx((i) => (i + 1) % SPINNER_FRAMES.length);
-    }, 120);
+      setElapsedSec(((Date.now() - busyStartMs) / 1000).toFixed(1));
+    }, 90);
     return () => clearInterval(timer);
-  }, [busy]);
+  }, [busy, busyStartMs]);
 
   const appendFeed = (item: Omit<FeedItem, "id">) => {
-    setFeed((prev) => [...prev.slice(-60), { ...item, id: `${Date.now()}_${Math.random()}` }]);
+    setFeed((prev) => [...prev, { ...item, id: `${Date.now()}_${Math.random()}` }]);
   };
+
+  const matchingSlash = inputValue.startsWith("/")
+    ? SLASH_COMMANDS.filter((s) => s.cmd.startsWith(inputValue.trim().toLowerCase()))
+    : [];
 
   const handleSubmitPrompt = async (raw: string) => {
     const trimmed = raw.trim();
@@ -97,6 +273,7 @@ export const App: React.FC<AppProps> = ({
 
     setCmdHistory((prev) => [trimmed, ...prev.slice(0, 49)]);
     setHistoryIdx(-1);
+    setSlashCursor(0);
 
     if (trimmed === "/exit" || trimmed === "/quit") {
       exit();
@@ -105,15 +282,14 @@ export const App: React.FC<AppProps> = ({
     if (trimmed === "/help") {
       appendFeed({
         kind: "status",
-        text: "Commands: /permissions, /memory, /sessions, /settings, /model, /skills, /compact, /clear, /usage, /theme, /exit | Keys: Ctrl+O toggle output, Ctrl+C cancel",
+        text: "Slash: /permissions /model /memory /sessions /skills /settings /compact /usage /theme /clear /exit | Keys: Ctrl+O expand output, Ctrl+C cancel",
       });
       return;
     }
     if (trimmed === "/clear") {
       agent.reset();
-      setFeed([]);
+      setFeed([{ id: `banner_${Date.now()}`, kind: "banner", text: "" }]);
       setContextTokens(agent.getContextTokens());
-      appendFeed({ kind: "status", text: "Conversation cleared." });
       return;
     }
     if (trimmed === "/compact") {
@@ -136,7 +312,7 @@ export const App: React.FC<AppProps> = ({
       const next = { ...config, theme: nextTheme } as AbashConfig;
       setConfig(next);
       saveConfig(next);
-      appendFeed({ kind: "status", text: `Switched theme to ${nextTheme}.` });
+      appendFeed({ kind: "status", text: `Theme switched to ${nextTheme}.` });
       return;
     }
     if (trimmed === "/permissions") {
@@ -165,14 +341,17 @@ export const App: React.FC<AppProps> = ({
       return;
     }
     if (trimmed === "/model") {
-      setPanelCursor(0);
+      setPanelCursor(config.models.activeTier === "fast" ? 0 : 1);
       setActivePanel("model");
       return;
     }
 
     appendFeed({ kind: "user", text: trimmed });
     setBusy(true);
+    setBusyStartMs(Date.now());
+    setElapsedSec("0.0");
     setStreamingText("");
+    setRunningCommand(null);
 
     const ac = new AbortController();
     abortRef.current = ac;
@@ -186,16 +365,20 @@ export const App: React.FC<AppProps> = ({
             accText += chunk;
             setStreamingText(accText);
           },
-          onCommandPlanned: (call, policy) =>
-            new Promise<ApprovalChoice>((resolve) => {
+          onCommandPlanned: (call, policy) => {
+            setApprovalCursor(0);
+            setRunningCommand(call.command);
+            return new Promise<ApprovalChoice>((resolve) => {
               setPendingApproval({
                 command: call.command,
                 reason: call.reason,
                 policy,
                 resolve,
               });
-            }),
+            });
+          },
           onCommandResult: (call, result) => {
+            setRunningCommand(null);
             const combined = [result.truncatedStdout.trim(), result.truncatedStderr.trim()]
               .filter(Boolean)
               .join("\n");
@@ -205,6 +388,7 @@ export const App: React.FC<AppProps> = ({
               detail: combined || "(no output)",
               exitCode: result.exitCode,
               durationMs: result.durationMs,
+              expanded: expandOutputs,
             });
           },
           onStatus: (msg) => appendFeed({ kind: "status", text: msg }),
@@ -214,6 +398,7 @@ export const App: React.FC<AppProps> = ({
       );
 
       setStreamingText("");
+      setRunningCommand(null);
       if (res.finalResponse) {
         appendFeed({ kind: "assistant", text: res.finalResponse });
       }
@@ -221,6 +406,7 @@ export const App: React.FC<AppProps> = ({
       setUsage(tracker.getUsage());
     } catch (err) {
       setStreamingText("");
+      setRunningCommand(null);
       appendFeed({ kind: "error", text: (err as Error).message });
     } finally {
       setBusy(false);
@@ -244,23 +430,30 @@ export const App: React.FC<AppProps> = ({
     }
 
     if (pendingApproval) {
+      if (key.upArrow) {
+        setApprovalCursor((c) => (c - 1 + APPROVAL_OPTIONS.length) % APPROVAL_OPTIONS.length);
+        return;
+      }
+      if (key.downArrow) {
+        setApprovalCursor((c) => (c + 1) % APPROVAL_OPTIONS.length);
+        return;
+      }
+      if (key.return) {
+        const chosen = APPROVAL_OPTIONS[approvalCursor].choice;
+        const res = pendingApproval.resolve;
+        setPendingApproval(null);
+        if (chosen === "deny") setRunningCommand(null);
+        res(chosen);
+        return;
+      }
       const ch = input.toLowerCase();
-      if (ch === "y") {
+      const matched = APPROVAL_OPTIONS.find((o) => o.key === ch);
+      if (matched || key.escape) {
         const res = pendingApproval.resolve;
         setPendingApproval(null);
-        res("once");
-      } else if (ch === "s") {
-        const res = pendingApproval.resolve;
-        setPendingApproval(null);
-        res("session");
-      } else if (ch === "a") {
-        const res = pendingApproval.resolve;
-        setPendingApproval(null);
-        res("always");
-      } else if (ch === "n" || key.escape) {
-        const res = pendingApproval.resolve;
-        setPendingApproval(null);
-        res("deny");
+        const choice = matched ? matched.choice : "deny";
+        if (choice === "deny") setRunningCommand(null);
+        res(choice);
       }
       return;
     }
@@ -322,14 +515,38 @@ export const App: React.FC<AppProps> = ({
 
     if (busy) return;
 
+    if (matchingSlash.length > 0 && inputValue.startsWith("/")) {
+      if (key.tab) {
+        const chosen = matchingSlash[slashCursor % matchingSlash.length];
+        setInputValue(chosen.cmd);
+        return;
+      }
+      if (key.upArrow) {
+        setSlashCursor((c) => (c - 1 + matchingSlash.length) % matchingSlash.length);
+        return;
+      }
+      if (key.downArrow) {
+        setSlashCursor((c) => (c + 1) % matchingSlash.length);
+        return;
+      }
+    }
+
     if (key.return) {
+      if (matchingSlash.length > 0 && inputValue.startsWith("/") && !SLASH_COMMANDS.some((s) => s.cmd === inputValue.trim())) {
+        const chosen = matchingSlash[slashCursor % matchingSlash.length];
+        setInputValue("");
+        void handleSubmitPrompt(chosen.cmd);
+        return;
+      }
       const val = inputValue;
       setInputValue("");
       void handleSubmitPrompt(val);
       return;
     }
+
     if (key.backspace || key.delete) {
       setInputValue((v) => v.slice(0, -1));
+      setSlashCursor(0);
       return;
     }
     if (key.upArrow && cmdHistory.length > 0) {
@@ -351,200 +568,234 @@ export const App: React.FC<AppProps> = ({
     }
     if (input && !key.ctrl && !key.meta) {
       setInputValue((v) => v + input);
+      setSlashCursor(0);
     }
   });
 
   const activeModel = config.models[config.models.activeTier];
-  const pctQuota = Math.min(100, Math.round((usage.estimatedNeurons / config.limits.dailyNeuronLimit) * 100));
+  const pctQuota = Math.min(
+    100,
+    Math.round((usage.estimatedNeurons / config.limits.dailyNeuronLimit) * 100)
+  );
+  const quotaBar = renderQuotaBar(usage.estimatedNeurons, config.limits.dailyNeuronLimit);
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Box borderStyle="round" borderColor={theme.border} paddingX={1} flexDirection="column">
-        <Box justifyContent="space-between">
-          <Text bold color={theme.primary}>
-            ABash <Text color={theme.muted}>v0.2.0 | {osLabel}</Text>
-          </Text>
-          <Text color={theme.muted}>
-            Session: <Text color={theme.accent}>{sessionId}</Text>
-          </Text>
-        </Box>
-        <Box justifyContent="space-between">
-          <Text color={theme.muted}>
-            Model: <Text color={theme.text}>{activeModel}</Text> ({config.models.activeTier})
-          </Text>
-          <Text color={pctQuota > 85 ? theme.error : theme.success}>
-            Quota: ~{usage.estimatedNeurons}/{config.limits.dailyNeuronLimit} Neurons ({pctQuota}%) | Ctx: ~{contextTokens} tok
-          </Text>
-        </Box>
-      </Box>
-
-      <Box flexDirection="column" marginTop={1}>
-        {feed.length === 0 && !busy && (
-          <Text color={theme.muted}>
-            Ask anything about your Linux system. Type /help for panels & commands.
-          </Text>
+      <Static items={feed}>
+        {(item) => (
+          <StaticFeedItem
+            key={item.id}
+            item={item}
+            theme={theme}
+            osLabel={osLabel}
+            sessionId={sessionId}
+            activeModel={activeModel}
+            activeTier={config.models.activeTier}
+            cwd={process.cwd()}
+          />
         )}
+      </Static>
 
-        {feed.map((item) => {
-          if (item.kind === "user") {
-            return (
-              <Box key={item.id} marginBottom={1}>
-                <Text bold color={theme.primary}>you&gt; </Text>
-                <Text color={theme.text}>{item.text}</Text>
-              </Box>
-            );
-          }
-          if (item.kind === "assistant") {
-            return (
-              <Box key={item.id} marginBottom={1} flexDirection="column">
-                <Text bold color={theme.accent}>abash&gt;</Text>
-                <Text color={theme.text}>{item.text}</Text>
-              </Box>
-            );
-          }
-          if (item.kind === "command") {
-            const ok = item.exitCode === 0;
-            const preview = item.detail
-              ? expandOutputs
-                ? item.detail
-                : item.detail.split("\n").slice(0, 4).join("\n")
-              : "";
-            return (
-              <Box
-                key={item.id}
-                flexDirection="column"
-                borderStyle="single"
-                borderColor={ok ? theme.success : theme.error}
-                paddingX={1}
-                marginBottom={1}
-              >
-                <Text color={theme.command}>
-                  $ {item.text}{" "}
-                  <Text color={ok ? theme.success : theme.error}>
-                    [exit={item.exitCode ?? "?"} | {item.durationMs}ms]
-                  </Text>
-                </Text>
-                {preview ? <Text color={theme.muted}>{preview}</Text> : null}
-              </Box>
-            );
-          }
-          if (item.kind === "error") {
-            return (
-              <Box key={item.id} marginBottom={1}>
-                <Text color={theme.error}>[error] {item.text}</Text>
-              </Box>
-            );
-          }
-          return (
-            <Box key={item.id} marginBottom={1}>
-              <Text color={theme.warning}>[info] {item.text}</Text>
+      {streamingText ? (
+        <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
+          <Text bold color={theme.accent}>
+            ◆ ABash
+          </Text>
+          {parseMarkdownLines(streamingText).map((line, idx) => (
+            <Box key={idx} paddingLeft={1}>
+              <Text>{renderSpans(line.spans, theme.text)}</Text>
             </Box>
-          );
-        })}
+          ))}
+        </Box>
+      ) : null}
 
-        {streamingText ? (
-          <Box marginBottom={1} flexDirection="column">
-            <Text bold color={theme.accent}>abash&gt;</Text>
-            <Text color={theme.text}>{streamingText}</Text>
-          </Box>
-        ) : null}
-
-        {busy && !pendingApproval && (
-          <Text color={theme.primary}>
-            {SPINNER_FRAMES[spinnerIdx]} Working... (Ctrl+C to cancel)
+      {busy && !pendingApproval && (
+        <Box marginBottom={1} paddingLeft={1}>
+          <Text color={theme.primary} bold>
+            {SPINNER_FRAMES[spinnerIdx]}{" "}
           </Text>
-        )}
-      </Box>
+          <Text color={theme.text}>
+            {runningCommand ? `Running: ${runningCommand.slice(0, 60)}` : "Thinking"}
+          </Text>
+          <Text color={theme.muted}> ({elapsedSec}s • Ctrl+C to cancel)</Text>
+        </Box>
+      )}
 
       {pendingApproval && (
-        <Box borderStyle="double" borderColor={theme.warning} paddingX={1} flexDirection="column" marginY={1}>
-          <Text bold color={theme.warning}>
-            Approval Required ({pendingApproval.policy.categories.join(", ")})
-          </Text>
-          <Text color={theme.command}>$ {pendingApproval.command}</Text>
-          {pendingApproval.reason ? <Text color={theme.muted}>Reason: {pendingApproval.reason}</Text> : null}
-          {pendingApproval.policy.reasons.length > 0 ? (
-            <Text color={theme.error}>Flags: {pendingApproval.policy.reasons.join("; ")}</Text>
+        <Box
+          borderStyle="round"
+          borderColor={pendingApproval.policy.destructive || pendingApproval.policy.bypassRisk ? theme.error : theme.warning}
+          paddingX={2}
+          flexDirection="column"
+          marginBottom={1}
+        >
+          <Box justifyContent="space-between">
+            <Text bold color={theme.warning}>
+              Permission Required
+            </Text>
+            <Text color={theme.muted}>
+              [{pendingApproval.policy.categories.join(", ")}]
+            </Text>
+          </Box>
+          <Box marginY={0}>
+            <Text color={theme.muted}>$ </Text>
+            <Text>{renderSpans(highlightBashTokens(pendingApproval.command))}</Text>
+          </Box>
+          {pendingApproval.reason ? (
+            <Text color={theme.muted}>Reason: {pendingApproval.reason}</Text>
           ) : null}
-          <Text color={theme.text}>
-            Press [y] once | [s] allow this session | [a] always allow | [n] deny
-          </Text>
+          {pendingApproval.policy.reasons.length > 0 ? (
+            <Text color={theme.error}>Risk: {pendingApproval.policy.reasons.join("; ")}</Text>
+          ) : null}
+          <Box flexDirection="column" marginTop={1}>
+            {APPROVAL_OPTIONS.map((opt, idx) => (
+              <Text
+                key={opt.key}
+                color={idx === approvalCursor ? opt.color : theme.muted}
+                bold={idx === approvalCursor}
+              >
+                {idx === approvalCursor ? "❯ " : "  "}[{opt.key}] {opt.label}
+              </Text>
+            ))}
+          </Box>
         </Box>
       )}
 
       {activePanel === "permissions" && (
-        <Box borderStyle="round" borderColor={theme.warning} paddingX={1} flexDirection="column" marginY={1}>
-          <Text bold color={theme.warning}>Permissions (Up/Down, Enter/Space to cycle, Esc to close)</Text>
+        <Box borderStyle="round" borderColor={theme.warning} paddingX={2} flexDirection="column" marginBottom={1}>
+          <Text bold color={theme.warning}>
+            Permissions Policy <Text color={theme.muted}>(Up/Down, Enter/Space cycle, Esc close)</Text>
+          </Text>
           {(Object.entries(agent.permissions.getPolicy().categories) as Array<[CapabilityCategory, PermissionMode]>).map(
-            ([cat, mode], idx) => (
-              <Text key={cat} color={idx === panelCursor % 11 ? theme.primary : theme.text}>
-                {idx === panelCursor % 11 ? "> " : "  "}
-                {cat.padEnd(16)} : {mode}
-              </Text>
-            )
+            ([cat, mode], idx) => {
+              const modeColor =
+                mode === "always"
+                  ? theme.success
+                  : mode === "deny"
+                    ? theme.error
+                    : mode === "session"
+                      ? theme.primary
+                      : theme.warning;
+              const selected = idx === panelCursor % 11;
+              return (
+                <Text key={cat}>
+                  <Text color={selected ? theme.primary : theme.muted}>{selected ? "❯ " : "  "}</Text>
+                  <Text color={selected ? theme.text : theme.muted} bold={selected}>
+                    {cat.padEnd(18)}
+                  </Text>
+                  <Text color={modeColor} bold>
+                    {mode}
+                  </Text>
+                </Text>
+              );
+            }
           )}
         </Box>
       )}
 
       {activePanel === "model" && (
-        <Box borderStyle="round" borderColor={theme.primary} paddingX={1} flexDirection="column" marginY={1}>
-          <Text bold color={theme.primary}>Select Model Tier (Up/Down, Enter to select, Esc to close)</Text>
-          <Text color={panelCursor % 2 === 0 ? theme.primary : theme.text}>
-            {panelCursor % 2 === 0 ? "> " : "  "}fast: {config.models.fast}
+        <Box borderStyle="round" borderColor={theme.primary} paddingX={2} flexDirection="column" marginBottom={1}>
+          <Text bold color={theme.primary}>
+            Model Tier <Text color={theme.muted}>(Up/Down, Enter select, Esc close)</Text>
           </Text>
-          <Text color={panelCursor % 2 === 1 ? theme.primary : theme.text}>
-            {panelCursor % 2 === 1 ? "> " : "  "}reasoning: {config.models.reasoning}
+          <Text color={panelCursor % 2 === 0 ? theme.primary : theme.muted} bold={panelCursor % 2 === 0}>
+            {panelCursor % 2 === 0 ? "❯ " : "  "}fast      {config.models.fast}
+          </Text>
+          <Text color={panelCursor % 2 === 1 ? theme.primary : theme.muted} bold={panelCursor % 2 === 1}>
+            {panelCursor % 2 === 1 ? "❯ " : "  "}reasoning {config.models.reasoning}
           </Text>
         </Box>
       )}
 
       {activePanel === "memory" && (
-        <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column" marginY={1}>
-          <Text bold color={theme.accent}>Local Memory Browser (Up/Down, d to delete, Esc to close)</Text>
+        <Box borderStyle="round" borderColor={theme.accent} paddingX={2} flexDirection="column" marginBottom={1}>
+          <Text bold color={theme.accent}>
+            Local Memory Browser <Text color={theme.muted}>(Up/Down, d delete, Esc close)</Text>
+          </Text>
           {memory.listMemories(undefined, 10).map((m, idx) => (
-            <Text key={m.id} color={idx === panelCursor ? theme.primary : theme.text}>
-              {idx === panelCursor ? "> " : "  "}[{m.layer}] {m.content.slice(0, 75)}
+            <Text key={m.id} color={idx === panelCursor ? theme.primary : theme.muted}>
+              {idx === panelCursor ? "❯ " : "  "}[{m.layer}] {m.content.slice(0, 72)}
             </Text>
           ))}
         </Box>
       )}
 
       {activePanel === "sessions" && (
-        <Box borderStyle="round" borderColor={theme.primary} paddingX={1} flexDirection="column" marginY={1}>
-          <Text bold color={theme.primary}>Recent Sessions (Esc to close)</Text>
+        <Box borderStyle="round" borderColor={theme.primary} paddingX={2} flexDirection="column" marginBottom={1}>
+          <Text bold color={theme.primary}>
+            Saved Sessions <Text color={theme.muted}>(Esc close)</Text>
+          </Text>
           {memory.listSessions(8).map((s) => (
             <Text key={s.id} color={theme.text}>
-              {s.id} | {s.status} | {s.title.slice(0, 45)} | {s.updatedAt.slice(0, 16)}
+              • <Text color={theme.accent}>{s.id}</Text> [{s.status}] {s.title.slice(0, 44)}{" "}
+              <Text color={theme.muted}>({s.updatedAt.slice(0, 16)})</Text>
             </Text>
           ))}
         </Box>
       )}
 
       {activePanel === "skills" && (
-        <Box borderStyle="round" borderColor={theme.success} paddingX={1} flexDirection="column" marginY={1}>
-          <Text bold color={theme.success}>Loaded Skills (Esc to close)</Text>
+        <Box borderStyle="round" borderColor={theme.success} paddingX={2} flexDirection="column" marginBottom={1}>
+          <Text bold color={theme.success}>
+            Available Skills <Text color={theme.muted}>(Esc close)</Text>
+          </Text>
           {loadAllSkills().map((sk) => (
-            <Text key={sk.name} color={theme.text}>
-              - {sk.name} ({sk.source}): {sk.description}
+            <Text key={sk.name}>
+              <Text color={theme.primary}>• {sk.name.padEnd(23)}</Text>
+              <Text color={theme.muted}>{sk.description}</Text>
             </Text>
           ))}
         </Box>
       )}
 
       {activePanel === "settings" && (
-        <Box borderStyle="round" borderColor={theme.primary} paddingX={1} flexDirection="column" marginY={1}>
-          <Text bold color={theme.primary}>Settings (Enter to toggle theme, Esc to close)</Text>
-          <Text color={theme.text}>&gt; Theme: {config.theme}</Text>
-          <Text color={theme.muted}>  Max steps: {config.limits.maxSteps}</Text>
+        <Box borderStyle="round" borderColor={theme.primary} paddingX={2} flexDirection="column" marginBottom={1}>
+          <Text bold color={theme.primary}>
+            Settings <Text color={theme.muted}>(Enter toggle theme, Esc close)</Text>
+          </Text>
+          <Text color={theme.text}>❯ Theme: {config.theme}</Text>
+          <Text color={theme.muted}>  Max steps/turn: {config.limits.maxSteps}</Text>
           <Text color={theme.muted}>  Daily Neuron limit: {config.limits.dailyNeuronLimit}</Text>
         </Box>
       )}
 
       {!pendingApproval && !activePanel && (
-        <Box borderStyle="round" borderColor={theme.border} paddingX={1}>
-          <Text bold color={theme.primary}>abash&gt; </Text>
-          <Text color={theme.text}>{inputValue}</Text>
-          <Text color={theme.muted}>_</Text>
+        <Box flexDirection="column">
+          <Box borderStyle="round" borderColor={busy ? theme.muted : theme.primary} paddingX={1}>
+            <Text bold color={theme.primary}>
+              ❯{" "}
+            </Text>
+            <Text color={theme.text}>{inputValue}</Text>
+            <Text color={theme.primary} bold>
+              █
+            </Text>
+          </Box>
+
+          {matchingSlash.length > 0 && inputValue.startsWith("/") && (
+            <Box flexDirection="column" paddingX={2} marginBottom={0}>
+              {matchingSlash.slice(0, 6).map((item, idx) => {
+                const selected = idx === slashCursor % matchingSlash.length;
+                return (
+                  <Text key={item.cmd}>
+                    <Text color={selected ? theme.primary : theme.muted} bold={selected}>
+                      {selected ? "❯ " : "  "}
+                      {item.cmd.padEnd(15)}
+                    </Text>
+                    <Text color={theme.muted}>{item.desc}</Text>
+                  </Text>
+                );
+              })}
+            </Box>
+          )}
+
+          <Box justifyContent="space-between" paddingX={1}>
+            <Text color={theme.muted}>
+              {activeModel} ({config.models.activeTier}) • Output: {expandOutputs ? "expanded" : "compact"} (Ctrl+O)
+            </Text>
+            <Text color={pctQuota > 85 ? theme.error : theme.success}>
+              [{quotaBar}] {pctQuota}% ({usage.estimatedNeurons}/{config.limits.dailyNeuronLimit} Neurons) • ~{contextTokens} tok
+            </Text>
+          </Box>
         </Box>
       )}
     </Box>
