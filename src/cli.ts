@@ -1,7 +1,9 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --no-warnings
+import { render } from "ink";
+import React from "react";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { AgentRuntime } from "./agent/runtime.js";
+import { AgentRuntime, ApprovalChoice } from "./agent/runtime.js";
 import {
   loadConfig,
   loadCredentials,
@@ -9,8 +11,19 @@ import {
   saveCredentialsFile,
   saveKeyringSecret,
 } from "./config/index.js";
+import { MemoryStore } from "./memory/store.js";
+import { discoverSystemProfile } from "./profiler/system.js";
 import { CloudflareProvider, QuotaExhaustedError } from "./provider/cloudflare.js";
 import { UsageTracker } from "./provider/usage.js";
+import { loadPermissionPolicy, savePermissionPolicy } from "./security/policy.js";
+import {
+  clearRuntimeState,
+  readRuntimeState,
+  stopActiveRuntime,
+  writeRuntimeState,
+} from "./sessions/runtimeState.js";
+import { loadAllSkills } from "./skills/loader.js";
+import { App } from "./tui/App.js";
 
 const ANSI = {
   reset: "\x1b[0m",
@@ -22,10 +35,26 @@ const ANSI = {
   red: "\x1b[31m",
 };
 
-function printBanner(model: string, usageText: string): void {
-  console.log(`${ANSI.bold}${ANSI.cyan}ABash v0.1.0${ANSI.reset} ${ANSI.dim}(Phase 2: Bash-only agent)${ANSI.reset}`);
-  console.log(`${ANSI.dim}Model: ${model} | Daily budget: ${usageText}${ANSI.reset}`);
-  console.log(`${ANSI.dim}Commands: /help, /model <fast|reasoning|id>, /usage, /clear, /exit${ANSI.reset}\n`);
+function printHelp(): void {
+  console.log(`${ANSI.bold}${ANSI.cyan}ABash${ANSI.reset} - Personal Linux Native AI Agent
+
+${ANSI.bold}Quick Start & Smooth Usage:${ANSI.reset}
+  abash                 Start interactive TUI
+  abash start           Start (or resume latest) interactive TUI
+  abash stop            Stop active ABash session
+  abash status          Show running status, OS profile, and Neuron quota
+  abash -p "<prompt>"   Run a single prompt in headless mode
+
+${ANSI.bold}Management Commands:${ANSI.reset}
+  abash resume [id]     Resume a previous session
+  abash sessions        List / search / fork / delete / export sessions
+  abash memory          List / search / delete / export local memories
+  abash permissions     View or reset capability permission policy
+  abash settings        View or update model/theme/limit settings
+  abash skills          List available built-in and user skills
+  abash auth            Configure Cloudflare Account ID and API Token
+  abash models          List Cloudflare Workers AI text generation models
+  abash doctor          Check system, credentials, and API connectivity`);
 }
 
 async function runDoctor(): Promise<void> {
@@ -33,9 +62,11 @@ async function runDoctor(): Promise<void> {
   const creds = loadCredentials();
   const tracker = new UsageTracker();
   const usage = tracker.getUsage();
+  const profile = discoverSystemProfile();
 
   console.log(`${ANSI.bold}ABash Doctor${ANSI.reset}`);
   console.log(`- Node.js: ${process.version}`);
+  console.log(`- OS: ${profile.distro} ${profile.distroVersion} (${profile.desktopEnvironment} / ${profile.displayServer})`);
   console.log(`- Credentials source: ${creds.source}`);
   console.log(`- Account ID: ${creds.accountId ? creds.accountId.slice(0, 6) + "..." : "missing"}`);
   console.log(`- API Token: ${creds.apiToken ? "present" : "missing"}`);
@@ -58,6 +89,29 @@ async function runDoctor(): Promise<void> {
   } catch (err) {
     console.log(`${ANSI.red}- Cloudflare API check failed: ${(err as Error).message}${ANSI.reset}`);
   }
+}
+
+async function runStatus(): Promise<void> {
+  const rt = readRuntimeState();
+  const config = loadConfig();
+  const tracker = new UsageTracker();
+  const usage = tracker.getUsage();
+  const profile = discoverSystemProfile();
+  const memory = new MemoryStore();
+  const sessions = memory.listSessions(100);
+  const mems = memory.listMemories(undefined, 1000);
+  memory.close();
+
+  console.log(`${ANSI.bold}ABash Status${ANSI.reset}`);
+  console.log(
+    rt
+      ? `${ANSI.green}- Runtime: running (PID ${rt.pid}, session ${rt.sessionId}, cwd ${rt.cwd})${ANSI.reset}`
+      : `${ANSI.dim}- Runtime: stopped${ANSI.reset}`
+  );
+  console.log(`- OS: ${profile.distro} ${profile.distroVersion} (${profile.arch})`);
+  console.log(`- Model: ${config.models.activeTier} (${config.models[config.models.activeTier]})`);
+  console.log(`- Quota (${usage.utcDate} UTC): ~${usage.estimatedNeurons}/${config.limits.dailyNeuronLimit} Neurons`);
+  console.log(`- Local DB: ${sessions.length} sessions, ${mems.length} memories`);
 }
 
 async function runAuth(): Promise<void> {
@@ -96,143 +150,172 @@ async function runModels(): Promise<void> {
   }
 }
 
-async function runInteractiveOrSingle(oneShotPrompt?: string): Promise<void> {
+async function runHeadlessPrompt(prompt: string): Promise<void> {
   const config = loadConfig();
   const creds = loadCredentials();
   const tracker = new UsageTracker();
   const provider = new CloudflareProvider(creds, tracker, config.limits.dailyNeuronLimit);
-  const agent = new AgentRuntime(provider, config);
+  const memory = new MemoryStore();
+  const session = memory.createSession(prompt.slice(0, 50), process.cwd());
+  const agent = new AgentRuntime(provider, config, undefined, memory, session.id);
 
-  let sessionAllowAll = false;
   const rl = readline.createInterface({ input, output });
-
-  const confirmCommand = async (cmd: string, reason?: string): Promise<boolean> => {
-    if (sessionAllowAll) return true;
-    console.log(`\n${ANSI.yellow}[bash]${ANSI.reset} ${ANSI.bold}${cmd}${ANSI.reset}`);
-    if (reason) console.log(`${ANSI.dim}Reason: ${reason}${ANSI.reset}`);
-    const ans = (await rl.question("Run command? [y]es / [n]o / [a]llow session: ")).trim().toLowerCase();
-    if (ans === "a" || ans === "all" || ans === "always") {
-      sessionAllowAll = true;
-      return true;
-    }
-    return ans === "y" || ans === "yes";
-  };
-
-  const executePrompt = async (prompt: string) => {
-    const ac = new AbortController();
-    const onSigint = () => ac.abort();
-    process.once("SIGINT", onSigint);
-
-    let streamedAny = false;
-    try {
-      const res = await agent.runTurn(
-        prompt,
-        {
-          onToken: (chunk) => {
-            if (!streamedAny) {
-              process.stdout.write("\n");
-              streamedAny = true;
-            }
-            process.stdout.write(chunk);
-          },
-          onCommandPlanned: (call) => confirmCommand(call.command, call.reason),
-          onCommandResult: (_call, result) => {
-            const color = result.exitCode === 0 ? ANSI.green : ANSI.red;
-            console.log(
-              `${color}exit=${result.exitCode ?? "null"} (${result.durationMs}ms)${ANSI.reset}`
-            );
-            if (result.truncatedStdout.trim()) {
-              console.log(`${ANSI.dim}${result.truncatedStdout.trimEnd()}${ANSI.reset}`);
-            }
-            if (result.truncatedStderr.trim()) {
-              console.log(`${ANSI.red}${result.truncatedStderr.trimEnd()}${ANSI.reset}`);
-            }
-          },
-          onStatus: (msg) => console.log(`${ANSI.yellow}${msg}${ANSI.reset}`),
-        },
-        ac.signal
-      );
-
-      if (streamedAny) {
-        process.stdout.write("\n\n");
-      } else if (res.finalResponse) {
-        console.log(`\n${res.finalResponse}\n`);
-      }
-    } catch (err) {
-      if (err instanceof QuotaExhaustedError) {
-        console.error(`\n${ANSI.red}${err.message}${ANSI.reset}\n`);
-      } else if ((err as Error).name === "AbortError") {
-        console.log(`\n${ANSI.yellow}Request cancelled.${ANSI.reset}\n`);
-      } else {
-        console.error(`\n${ANSI.red}Error: ${(err as Error).message}${ANSI.reset}\n`);
-      }
-    } finally {
-      process.removeListener("SIGINT", onSigint);
-    }
-  };
-
   try {
-    if (oneShotPrompt) {
-      await executePrompt(oneShotPrompt);
-      return;
-    }
-
-    const u = tracker.getUsage();
-    printBanner(
-      config.models[config.models.activeTier],
-      `~${u.estimatedNeurons}/${config.limits.dailyNeuronLimit} Neurons`
-    );
-
-    while (true) {
-      let line: string;
-      try {
-        line = await rl.question(`${ANSI.cyan}abash>${ANSI.reset} `);
-      } catch {
-        break;
-      }
-
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-
-      if (trimmed === "/exit" || trimmed === "/quit") break;
-      if (trimmed === "/help") {
-        console.log("Slash commands: /help, /clear, /usage, /model <fast|reasoning|model-id>, /exit");
-        continue;
-      }
-      if (trimmed === "/clear") {
-        agent.reset();
-        console.log(`${ANSI.dim}Conversation reset.${ANSI.reset}`);
-        continue;
-      }
-      if (trimmed === "/usage") {
-        const cur = tracker.getUsage();
-        console.log(
-          `UTC ${cur.utcDate}: requests=${cur.requests}, prompt_tokens=${cur.promptTokens}, completion_tokens=${cur.completionTokens}, est_neurons=${cur.estimatedNeurons}/${config.limits.dailyNeuronLimit}`
-        );
-        continue;
-      }
-      if (trimmed.startsWith("/model")) {
-        const arg = trimmed.slice(6).trim();
-        if (arg === "fast" || arg === "reasoning") {
-          config.models.activeTier = arg;
-          saveConfig(config);
-          console.log(`Active model tier: ${arg} (${config.models[arg]})`);
-        } else if (arg) {
-          config.models[config.models.activeTier] = arg;
-          saveConfig(config);
-          console.log(`Updated ${config.models.activeTier} model to ${arg}`);
-        } else {
-          console.log(
-            `Active: ${config.models.activeTier} (${config.models[config.models.activeTier]}), fast=${config.models.fast}, reasoning=${config.models.reasoning}`
-          );
+    const res = await agent.runTurn(prompt, {
+      onToken: (chunk) => process.stdout.write(chunk),
+      onCommandPlanned: async (call, policy): Promise<ApprovalChoice> => {
+        console.log(`\n${ANSI.yellow}[bash]${ANSI.reset} ${ANSI.bold}${call.command}${ANSI.reset}`);
+        if (policy.reasons.length > 0) {
+          console.log(`${ANSI.dim}Flags: ${policy.reasons.join("; ")}${ANSI.reset}`);
         }
-        continue;
-      }
-
-      await executePrompt(trimmed);
+        const ans = (await rl.question("Allow? [y] once / [s] session / [a] always / [n] deny: "))
+          .trim()
+          .toLowerCase();
+        if (ans === "s") return "session";
+        if (ans === "a") return "always";
+        if (ans === "y" || ans === "yes") return "once";
+        return "deny";
+      },
+      onCommandResult: (_call, result) => {
+        const c = result.exitCode === 0 ? ANSI.green : ANSI.red;
+        console.log(`${c}exit=${result.exitCode ?? "null"} (${result.durationMs}ms)${ANSI.reset}`);
+      },
+      onStatus: (m) => console.log(`${ANSI.yellow}${m}${ANSI.reset}`),
+    });
+    if (res.finalResponse) console.log(`\n${res.finalResponse}`);
+  } catch (err) {
+    if (err instanceof QuotaExhaustedError) {
+      console.error(`${ANSI.red}${err.message}${ANSI.reset}`);
+    } else {
+      console.error(`${ANSI.red}Error: ${(err as Error).message}${ANSI.reset}`);
     }
+    process.exitCode = 1;
   } finally {
     rl.close();
+    memory.close();
+  }
+}
+
+async function runTui(resumeSessionId?: string): Promise<void> {
+  const config = loadConfig();
+  const creds = loadCredentials();
+  const tracker = new UsageTracker();
+  const provider = new CloudflareProvider(creds, tracker, config.limits.dailyNeuronLimit);
+  const memory = new MemoryStore();
+  const profile = discoverSystemProfile();
+
+  let session = resumeSessionId ? memory.getSession(resumeSessionId) : null;
+  if (!session && resumeSessionId === "latest") {
+    session = memory.listSessions(1)[0] ?? null;
+  }
+  if (!session) {
+    session = memory.createSession(`Session ${new Date().toISOString().slice(0, 16)}`, process.cwd());
+  }
+
+  const agent = new AgentRuntime(provider, config, undefined, memory, session.id);
+  const priorMsgs = memory.getSessionMessages(session.id, 60);
+  if (priorMsgs.length > 0) {
+    agent.loadHistory(priorMsgs);
+  }
+
+  writeRuntimeState(session.id);
+
+  const cleanup = () => {
+    clearRuntimeState();
+    memory.close();
+  };
+  process.on("exit", cleanup);
+  process.on("SIGTERM", () => {
+    cleanup();
+    process.exit(0);
+  });
+
+  const instance = render(
+    React.createElement(App, {
+      agent,
+      config,
+      tracker,
+      memory,
+      sessionId: session.id,
+      osLabel: `${profile.distro} ${profile.distroVersion}`,
+    })
+  );
+
+  await instance.waitUntilExit();
+  cleanup();
+}
+
+function handleSessionsCli(args: string[]): void {
+  const memory = new MemoryStore();
+  const sub = args[0];
+  try {
+    if (!sub || sub === "list") {
+      const list = memory.listSessions(25);
+      for (const s of list) {
+        console.log(`${s.id}  ${s.status.padEnd(11)}  ${s.updatedAt.slice(0, 16)}  ${s.title}`);
+      }
+      return;
+    }
+    if (sub === "search" && args[1]) {
+      for (const s of memory.searchSessions(args.slice(1).join(" "))) {
+        console.log(`${s.id}  ${s.title}  (${s.updatedAt.slice(0, 16)})`);
+      }
+      return;
+    }
+    if (sub === "rename" && args[1] && args[2]) {
+      const ok = memory.updateSession(args[1], { title: args.slice(2).join(" ") });
+      console.log(ok ? "Renamed." : "Session not found.");
+      return;
+    }
+    if (sub === "fork" && args[1]) {
+      const f = memory.forkSession(args[1]);
+      console.log(f ? `Forked to ${f.id}` : "Session not found.");
+      return;
+    }
+    if (sub === "delete" && args[1]) {
+      console.log(memory.deleteSession(args[1]) ? "Deleted." : "Session not found.");
+      return;
+    }
+    if (sub === "export" && args[1]) {
+      const s = memory.getSession(args[1]);
+      const msgs = memory.getSessionMessages(args[1], 1000);
+      console.log(JSON.stringify({ session: s, messages: msgs }, null, 2));
+      return;
+    }
+    console.log("Usage: abash sessions [list | search <q> | rename <id> <title> | fork <id> | delete <id> | export <id>]");
+  } finally {
+    memory.close();
+  }
+}
+
+function handleMemoryCli(args: string[]): void {
+  const memory = new MemoryStore();
+  const sub = args[0];
+  try {
+    if (!sub || sub === "list") {
+      for (const m of memory.listMemories(undefined, 30)) {
+        console.log(`${m.id.slice(0, 8)}  [${m.layer}]  ${m.content}`);
+      }
+      return;
+    }
+    if (sub === "search" && args[1]) {
+      for (const m of memory.retrieveMemories(args.slice(1).join(" "), { limit: 10 })) {
+        console.log(`${m.id.slice(0, 8)}  (${m.score.toFixed(2)}) [${m.layer}]  ${m.content}`);
+      }
+      return;
+    }
+    if (sub === "delete" && args[1]) {
+      const match = memory.listMemories(undefined, 500).find((m) => m.id.startsWith(args[1]));
+      console.log(match && memory.deleteMemory(match.id) ? "Deleted." : "Memory not found.");
+      return;
+    }
+    if (sub === "export") {
+      console.log(JSON.stringify(memory.exportMemories(), null, 2));
+      return;
+    }
+    console.log("Usage: abash memory [list | search <q> | delete <id> | export]");
+  } finally {
+    memory.close();
   }
 }
 
@@ -240,6 +323,62 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const cmd = args[0];
 
+  if (!cmd) {
+    await runTui();
+    return;
+  }
+  if (cmd === "start") {
+    await runTui("latest");
+    return;
+  }
+  if (cmd === "stop") {
+    const res = stopActiveRuntime();
+    console.log(res.message);
+    return;
+  }
+  if (cmd === "status") {
+    await runStatus();
+    return;
+  }
+  if (cmd === "resume") {
+    await runTui(args[1] || "latest");
+    return;
+  }
+  if (cmd === "sessions") {
+    handleSessionsCli(args.slice(1));
+    return;
+  }
+  if (cmd === "memory") {
+    handleMemoryCli(args.slice(1));
+    return;
+  }
+  if (cmd === "permissions") {
+    if (args[1] === "reset") {
+      const def = loadPermissionPolicy();
+      savePermissionPolicy(def);
+      console.log("Permissions loaded/verified.");
+    } else {
+      console.log(JSON.stringify(loadPermissionPolicy(), null, 2));
+    }
+    return;
+  }
+  if (cmd === "settings") {
+    const cfg = loadConfig();
+    if (args[1] === "theme" && (args[2] === "dark" || args[2] === "light")) {
+      cfg.theme = args[2];
+      saveConfig(cfg);
+      console.log(`Theme set to ${args[2]}.`);
+    } else {
+      console.log(JSON.stringify(cfg, null, 2));
+    }
+    return;
+  }
+  if (cmd === "skills") {
+    for (const s of loadAllSkills()) {
+      console.log(`${s.name.padEnd(24)} (${s.source})  ${s.description}`);
+    }
+    return;
+  }
   if (cmd === "doctor") {
     await runDoctor();
     return;
@@ -253,15 +392,16 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd === "-p" && args[1]) {
-    await runInteractiveOrSingle(args.slice(1).join(" "));
+    await runHeadlessPrompt(args.slice(1).join(" "));
     return;
   }
-  if (cmd === "--help" || cmd === "-h") {
-    console.log("Usage: abash [doctor | auth | models | -p \"<prompt>\"]");
+  if (cmd === "--help" || cmd === "-h" || cmd === "help") {
+    printHelp();
     return;
   }
 
-  await runInteractiveOrSingle();
+  // Treat unknown bare text as a one-shot prompt for smooth CLI usage
+  await runHeadlessPrompt(args.join(" "));
 }
 
 main().catch((err) => {
