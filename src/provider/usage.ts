@@ -102,9 +102,17 @@ export class UsageTracker {
     return { ...this.usage };
   }
 
-  public record(modelId: string, promptTokens: number, completionTokens: number): DailyUsage {
+  public record(
+    modelId: string,
+    promptTokens: number,
+    completionTokens: number,
+    actualNeurons?: number
+  ): DailyUsage {
     const current = this.getUsage();
-    const neurons = estimateNeurons(modelId, promptTokens, completionTokens);
+    const neurons =
+      actualNeurons !== undefined && actualNeurons > 0
+        ? Math.ceil(actualNeurons)
+        : estimateNeurons(modelId, promptTokens, completionTokens);
     this.usage = {
       utcDate: current.utcDate,
       requests: current.requests + 1,

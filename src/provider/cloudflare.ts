@@ -159,6 +159,7 @@ export class CloudflareProvider {
     let content = "";
     let promptTokens = 0;
     let completionTokens = 0;
+    let actualNeurons = 0;
     const toolCallAcc = new Map<number, { id: string; name: string; arguments: string }>();
 
     while (true) {
@@ -178,7 +179,7 @@ export class CloudflareProvider {
         let parsed: {
           choices?: Array<{
             delta?: {
-              content?: string;
+              content?: string | number | null;
               tool_calls?: Array<{
                 index?: number;
                 id?: string;
@@ -186,7 +187,7 @@ export class CloudflareProvider {
               }>;
             };
           }>;
-          usage?: { prompt_tokens?: number; completion_tokens?: number };
+          usage?: { prompt_tokens?: number; completion_tokens?: number; neurons?: number };
         };
 
         try {
@@ -196,16 +197,26 @@ export class CloudflareProvider {
         }
 
         if (parsed.usage) {
-          promptTokens = parsed.usage.prompt_tokens ?? promptTokens;
-          completionTokens = parsed.usage.completion_tokens ?? completionTokens;
+          if (typeof parsed.usage.prompt_tokens === "number" && parsed.usage.prompt_tokens > 0) {
+            promptTokens += parsed.usage.prompt_tokens;
+          }
+          if (typeof parsed.usage.completion_tokens === "number" && parsed.usage.completion_tokens > 0) {
+            completionTokens += parsed.usage.completion_tokens;
+          }
+          if (typeof parsed.usage.neurons === "number" && parsed.usage.neurons > 0) {
+            actualNeurons += parsed.usage.neurons;
+          }
         }
 
         const delta = parsed.choices?.[0]?.delta;
         if (!delta) continue;
 
-        if (typeof delta.content === "string" && delta.content.length > 0) {
-          content += delta.content;
-          options.onToken?.(delta.content);
+        if (delta.content !== undefined && delta.content !== null) {
+          const textChunk = String(delta.content);
+          if (textChunk.length > 0) {
+            content += textChunk;
+            options.onToken?.(textChunk);
+          }
         }
 
         if (Array.isArray(delta.tool_calls)) {
@@ -230,7 +241,12 @@ export class CloudflareProvider {
       completionTokens = Math.max(1, Math.ceil((content.length + toolCallAcc.size * 60) / 4));
     }
 
-    this.usageTracker.record(model, promptTokens, completionTokens);
+    this.usageTracker.record(
+      model,
+      promptTokens,
+      completionTokens,
+      actualNeurons > 0 ? actualNeurons : undefined
+    );
 
     const nativeCalls: RawNativeToolCall[] = Array.from(toolCallAcc.values()).map((tc) => ({
       id: tc.id,
