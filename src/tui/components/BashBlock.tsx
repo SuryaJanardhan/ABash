@@ -54,8 +54,14 @@ export const BashBlock: React.FC<BashBlockProps> = ({
               ? { glyph: "?", color: tokens.warning, label: "pending approval" }
               : { glyph: "◉", color: tokens.secondary, label: "running" };
 
-  const outLines = stdout.split("\n").filter((l, i, a) => i < a.length - 1 || l !== "");
-  const errLines = stderr.split("\n").filter((l, i, a) => i < a.length - 1 || l !== "");
+  const outLines = stdout
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l.length > 0);
+  const errLines = stderr
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l.length > 0);
   const totalLines = outLines.length + errLines.length;
   const totalBytes = Buffer.byteLength(stdout + stderr, "utf8");
 
@@ -89,7 +95,7 @@ export const BashBlock: React.FC<BashBlockProps> = ({
         </Text>
       </Text>
 
-      {cwd ? (
+      {cwd && cwd !== process.cwd() ? (
         <Text color={tokens.muted} dimColor>
           {"  "}cwd: {cwd}
         </Text>

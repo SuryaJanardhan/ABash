@@ -35,8 +35,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   warnings,
   cols,
 }) => {
-  const narrow = cols < 80;
-  const boxWidth = Math.min(88, Math.max(44, cols - 2));
+  const twoCol = cols >= 100;
+  const boxWidth = Math.min(106, Math.max(44, cols - 2));
   const logoLines = tokens.unicode ? ABASH_LOGO_UNICODE : ABASH_LOGO_ASCII;
   const cfLabel =
     cfStatus === "ready"
@@ -72,53 +72,57 @@ export const Dashboard: React.FC<DashboardProps> = ({
           })}
         </Box>
 
-        {narrow ? (
+        {!twoCol ? (
           <Box flexDirection="column">
             <Text color={tokens.muted}>
-              OS: <Text color={tokens.fg}>{osLabel}</Text> ({desktopEnv})
+              System  <Text color={tokens.fg}>{osLabel}</Text> ({desktopEnv})
             </Text>
             <Text color={tokens.muted}>
-              Dir: <Text color={tokens.fg}>{cwd}</Text>
+              Dir     <Text color={tokens.fg}>{cwd}</Text>
             </Text>
             <Text color={tokens.muted}>
-              Model: <Text color={tokens.secondary}>{model}</Text> ({tier})
+              Model   <Text color={tokens.secondary}>{model}</Text> ({tier}) • CF:{" "}
+              <Text color={cfColor}>{cfLabel}</Text>
             </Text>
             <Text color={tokens.muted}>
-              Cloudflare: <Text color={cfColor}>{cfLabel}</Text>
+              Session <Text color={tokens.primary}>{sessionId}</Text> ({sessionCount} saved) • Memory: {memoryCount}
             </Text>
-            <Text color={tokens.muted}>
-              Session: <Text color={tokens.primary}>{sessionId}</Text> ({sessionCount} saved) • Memory: {memoryCount}
-            </Text>
-            <Text color={tokens.muted}>Policy: {permissionSummary}</Text>
+            <Text color={tokens.muted}>Policy  {permissionSummary}</Text>
           </Box>
         ) : (
           <Box flexDirection="column">
-            <Box justifyContent="space-between">
+            <Box>
+              <Box width={46}>
+                <Text color={tokens.muted}>
+                  System  <Text color={tokens.fg}>{osLabel}</Text> ({desktopEnv})
+                </Text>
+              </Box>
               <Text color={tokens.muted}>
-                System{"  "}<Text color={tokens.fg}>{osLabel}</Text> ({desktopEnv})
-              </Text>
-              <Text color={tokens.muted}>
-                Cloudflare{"  "}<Text color={cfColor}>{cfLabel}</Text>
-              </Text>
-            </Box>
-            <Box justifyContent="space-between">
-              <Text color={tokens.muted}>
-                Dir{"     "}<Text color={tokens.fg}>{cwd}</Text>
-              </Text>
-              <Text color={tokens.muted}>
-                Model{"       "}<Text color={tokens.secondary}>{model}</Text> ({tier})
+                Cloudflare  <Text color={cfColor}>{cfLabel}</Text>
               </Text>
             </Box>
-            <Box justifyContent="space-between">
+            <Box>
+              <Box width={46}>
+                <Text color={tokens.muted}>
+                  Dir     <Text color={tokens.fg}>{cwd.slice(0, 34)}</Text>
+                </Text>
+              </Box>
               <Text color={tokens.muted}>
-                Session{" "}<Text color={tokens.primary}>{sessionId}</Text> ({sessionCount} saved)
+                Model       <Text color={tokens.secondary}>{model}</Text> ({tier})
               </Text>
+            </Box>
+            <Box>
+              <Box width={46}>
+                <Text color={tokens.muted}>
+                  Session <Text color={tokens.primary}>{sessionId}</Text> ({sessionCount} saved)
+                </Text>
+              </Box>
               <Text color={tokens.muted}>
-                Memory{"      "}<Text color={tokens.fg}>{memoryCount} items</Text> (FTS5+Vec)
+                Memory      <Text color={tokens.fg}>{memoryCount} items</Text> (FTS5+Vec)
               </Text>
             </Box>
             <Text color={tokens.muted}>
-              Policy{"  "}<Text color={tokens.fg}>{permissionSummary}</Text>
+              Policy  <Text color={tokens.fg}>{permissionSummary}</Text>
             </Text>
           </Box>
         )}

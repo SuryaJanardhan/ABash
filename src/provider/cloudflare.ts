@@ -44,6 +44,7 @@ export interface ChatOptions {
   model: string;
   fallbackModel?: string;
   messages: ChatMessage[];
+  disableTools?: boolean;
   maxTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
@@ -114,15 +115,17 @@ export class CloudflareProvider {
       this.credentials.accountId
     )}/ai/v1/chat/completions`;
 
-    const body = {
+    const body: Record<string, unknown> = {
       model,
       messages: options.messages,
-      tools: [BASH_TOOL_DEFINITION],
-      tool_choice: "auto",
       stream: true,
       max_tokens: options.maxTokens ?? 1024,
       temperature: options.temperature ?? 0.2,
     };
+    if (!options.disableTools) {
+      body.tools = [BASH_TOOL_DEFINITION];
+      body.tool_choice = "auto";
+    }
 
     const res = await fetch(url, {
       method: "POST",

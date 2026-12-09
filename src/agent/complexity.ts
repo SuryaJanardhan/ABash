@@ -2,11 +2,17 @@ export type TaskComplexity = "simple" | "moderate" | "complex";
 
 export interface ComplexityAssessment {
   complexity: TaskComplexity;
+  conversationalOnly: boolean;
   needsMemory: boolean;
   needsSkills: boolean;
   entities: string[];
   reason: string;
 }
+
+const CONVERSATIONAL_PATTERNS = [
+  /^(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)[!?. ]*$/i,
+  /^(?:who\s+are\s+you|what\s+(?:can\s+you\s+do|is\s+abash)|why\s+(?:are|r)\s+(?:you|u)\s+.*|how\s+(?:are|r)\s+(?:you|u))[!?. ]*$/i,
+];
 
 const SIMPLE_PATTERNS = [
   /^(?:check|show|get|what(?:'s| is)?|print|display)\s+(?:my\s+)?(?:free\s+|available\s+|current\s+)?(?:ram|memory|disk|space|cpu|uptime|kernel|uname|pwd|cwd|whoami|date|ip|hostname)/i,
@@ -41,9 +47,21 @@ export function classifyTaskComplexity(userInput: string): ComplexityAssessment 
   const trimmed = userInput.trim();
   const entities = extractEntities(trimmed);
 
+  if (CONVERSATIONAL_PATTERNS.some((re) => re.test(trimmed))) {
+    return {
+      complexity: "simple",
+      conversationalOnly: true,
+      needsMemory: false,
+      needsSkills: false,
+      entities,
+      reason: "Pure greeting or meta-conversation (no Bash tool needed)",
+    };
+  }
+
   if (COMPLEX_SIGNALS.some((re) => re.test(trimmed)) || trimmed.length > 160) {
     return {
       complexity: "complex",
+      conversationalOnly: false,
       needsMemory: true,
       needsSkills: true,
       entities,
@@ -54,6 +72,7 @@ export function classifyTaskComplexity(userInput: string): ComplexityAssessment 
   if (SIMPLE_PATTERNS.some((re) => re.test(trimmed)) && trimmed.length < 90) {
     return {
       complexity: "simple",
+      conversationalOnly: false,
       needsMemory: false,
       needsSkills: false,
       entities,
@@ -63,6 +82,7 @@ export function classifyTaskComplexity(userInput: string): ComplexityAssessment 
 
   return {
     complexity: "moderate",
+    conversationalOnly: false,
     needsMemory: /remember|prefer|project|config|last|usual|before/i.test(trimmed) || entities.length > 0,
     needsSkills: true,
     entities,
