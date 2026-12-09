@@ -270,7 +270,7 @@ export class AgentRuntime {
       if (call.protocol === "native") {
         this.history.push({
           role: "assistant",
-          content: completion.content || null,
+          content: completion.content || "",
           tool_calls: [
             {
               id: call.id,

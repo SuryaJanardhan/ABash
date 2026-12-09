@@ -160,10 +160,18 @@ async function runHeadlessPrompt(prompt: string): Promise<void> {
   const agent = new AgentRuntime(provider, config, undefined, memory, session.id);
 
   const rl = readline.createInterface({ input, output });
+  let streamedAny = false;
   try {
     const res = await agent.runTurn(prompt, {
-      onToken: (chunk) => process.stdout.write(chunk),
+      onToken: (chunk) => {
+        streamedAny = true;
+        process.stdout.write(chunk);
+      },
       onCommandPlanned: async (call, policy): Promise<ApprovalChoice> => {
+        if (streamedAny) {
+          process.stdout.write("\n");
+          streamedAny = false;
+        }
         console.log(`\n${ANSI.yellow}[bash]${ANSI.reset} ${ANSI.bold}${call.command}${ANSI.reset}`);
         if (policy.reasons.length > 0) {
           console.log(`${ANSI.dim}Flags: ${policy.reasons.join("; ")}${ANSI.reset}`);
@@ -177,12 +185,17 @@ async function runHeadlessPrompt(prompt: string): Promise<void> {
         return "deny";
       },
       onCommandResult: (_call, result) => {
+        streamedAny = false;
         const c = result.exitCode === 0 ? ANSI.green : ANSI.red;
         console.log(`${c}exit=${result.exitCode ?? "null"} (${result.durationMs}ms)${ANSI.reset}`);
       },
       onStatus: (m) => console.log(`${ANSI.yellow}${m}${ANSI.reset}`),
     });
-    if (res.finalResponse) console.log(`\n${res.finalResponse}`);
+    if (streamedAny) {
+      process.stdout.write("\n");
+    } else if (res.finalResponse) {
+      console.log(`\n${res.finalResponse}`);
+    }
   } catch (err) {
     if (err instanceof QuotaExhaustedError) {
       console.error(`${ANSI.red}${err.message}${ANSI.reset}`);
