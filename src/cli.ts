@@ -25,36 +25,51 @@ import {
 import { loadAllSkills } from "./skills/loader.js";
 import { App } from "./tui/App.js";
 
+const useColor = !process.env.NO_COLOR && process.env.TERM !== "dumb" && Boolean(process.stdout.isTTY);
 const ANSI = {
-  reset: "\x1b[0m",
-  bold: "\x1b[1m",
-  dim: "\x1b[2m",
-  cyan: "\x1b[36m",
-  green: "\x1b[32m",
-  yellow: "\x1b[33m",
-  red: "\x1b[31m",
+  reset: useColor ? "\x1b[0m" : "",
+  bold: useColor ? "\x1b[1m" : "",
+  dim: useColor ? "\x1b[2m" : "",
+  cyan: useColor ? "\x1b[36m" : "",
+  violet: useColor ? "\x1b[35m" : "",
+  green: useColor ? "\x1b[32m" : "",
+  yellow: useColor ? "\x1b[33m" : "",
+  red: useColor ? "\x1b[31m" : "",
 };
 
 function printHelp(): void {
-  console.log(`${ANSI.bold}${ANSI.cyan}ABash${ANSI.reset} - Personal Linux Native AI Agent
+  console.log(`${ANSI.bold}${ANSI.violet}Abash${ANSI.reset} ${ANSI.dim}v0.3.0${ANSI.reset}  ${ANSI.cyan}One tool. Infinite possibilities.${ANSI.reset}
 
-${ANSI.bold}Quick Start & Smooth Usage:${ANSI.reset}
-  abash                 Start interactive TUI
-  abash start           Start (or resume latest) interactive TUI
-  abash stop            Stop active ABash session
-  abash status          Show running status, OS profile, and Neuron quota
-  abash -p "<prompt>"   Run a single prompt in headless mode
+${ANSI.bold}Usage:${ANSI.reset}
+  abash [command] [options]
+  abash -p "<prompt>"         Run a single task in headless mode
 
-${ANSI.bold}Management Commands:${ANSI.reset}
-  abash resume [id]     Resume a previous session
-  abash sessions        List / search / fork / delete / export sessions
-  abash memory          List / search / delete / export local memories
-  abash permissions     View or reset capability permission policy
-  abash settings        View or update model/theme/limit settings
-  abash skills          List available built-in and user skills
-  abash auth            Configure Cloudflare Account ID and API Token
-  abash models          List Cloudflare Workers AI text generation models
-  abash doctor          Check system, credentials, and API connectivity`);
+${ANSI.bold}Interactive & Lifecycle:${ANSI.reset}
+  abash                       Launch the interactive terminal UI
+  abash start [--force]       Start or resume the latest session
+  abash stop                  Gracefully stop an active Abash session
+  abash status                Show runtime state, OS profile, and quota
+  abash resume [id]           Resume a specific or latest session
+
+${ANSI.bold}Management:${ANSI.reset}
+  abash sessions [subcommand] List, search, rename, fork, delete, export
+  abash memory [subcommand]   List, search, delete, or export memories
+  abash permissions [reset]   Inspect or reset capability policy
+  abash settings [theme <t>]  Inspect settings or set theme
+  abash skills                List built-in and user skills
+
+${ANSI.bold}Provider & Diagnostics:${ANSI.reset}
+  abash auth                  Configure Cloudflare Account ID & API Token
+  abash models                List available Cloudflare Workers AI models
+  abash doctor                Check OS, credentials, and API connectivity
+
+${ANSI.bold}Themes:${ANSI.reset}
+  dark, light, cyberpunk, monochrome, native
+
+${ANSI.bold}Examples:${ANSI.reset}
+  abash                       Start interactive TUI
+  abash -p "Check free RAM"   One-shot headless execution
+  abash settings theme dark   Switch TUI color theme`);
 }
 
 async function runDoctor(): Promise<void> {
@@ -267,7 +282,12 @@ async function runTui(resumeSessionId?: string, force = false): Promise<void> {
       memory,
       sessionId: session.id,
       osLabel: `${profile.distro} ${profile.distroVersion}`,
+      desktopEnv: `${profile.desktopEnvironment} / ${profile.displayServer}`,
       credsMissing: !creds.accountId || !creds.apiToken,
+      credsSummary:
+        creds.source !== "none"
+          ? `${creds.source} (${creds.accountId.slice(0, 6)}... / ****)`
+          : "missing",
     })
   );
 
@@ -394,8 +414,9 @@ async function main(): Promise<void> {
   }
   if (cmd === "settings") {
     const cfg = loadConfig();
-    if (args[1] === "theme" && (args[2] === "dark" || args[2] === "light")) {
-      cfg.theme = args[2];
+    const validThemes = ["dark", "light", "cyberpunk", "monochrome", "native"] as const;
+    if (args[1] === "theme" && validThemes.includes(args[2] as (typeof validThemes)[number])) {
+      cfg.theme = args[2] as (typeof validThemes)[number];
       saveConfig(cfg);
       console.log(`Theme set to ${args[2]}.`);
     } else {

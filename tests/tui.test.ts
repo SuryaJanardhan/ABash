@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { completeFilePaths, filterSlashCommands } from "../src/tui/autocomplete.js";
+import { APPROVAL_OPTIONS } from "../src/tui/components/ApprovalModal.js";
+import { extractStructuredViews } from "../src/tui/components/StructuredView.js";
 import { highlightBashTokens, parseMarkdownLines } from "../src/tui/highlight.js";
+import { resolveTokens } from "../src/tui/tokens.js";
 
 test("highlightBashTokens colors executables, flags, paths, and pipes", () => {
   const spans = highlightBashTokens("sudo apt install -y /tmp/pkg | grep ok");
@@ -17,4 +21,52 @@ test("parseMarkdownLines parses headings, bullets, inline code, and fenced block
   assert.equal(lines[2].kind, "code_fence");
   assert.equal(lines[3].kind, "code");
   assert.equal(lines[4].kind, "code_fence");
+});
+
+test("resolveTokens supports all 5 themes and NO_COLOR", () => {
+  const prevNoColor = process.env.NO_COLOR;
+  const prevTerm = process.env.TERM;
+  delete process.env.NO_COLOR;
+  process.env.TERM = "xterm-256color";
+
+  const dark = resolveTokens("dark");
+  assert.equal(dark.primary, "#a78bfa");
+  assert.equal(resolveTokens("cyberpunk").secondary, "#00f0ff");
+  assert.equal(resolveTokens("monochrome").primary, "whiteBright");
+  assert.equal(resolveTokens("native").primary, "magenta");
+
+  process.env.NO_COLOR = "1";
+  const plain = resolveTokens("dark");
+  assert.equal(plain.noColor, true);
+  assert.equal(plain.primary, undefined);
+
+  if (prevNoColor === undefined) delete process.env.NO_COLOR;
+  else process.env.NO_COLOR = prevNoColor;
+  if (prevTerm === undefined) delete process.env.TERM;
+  else process.env.TERM = prevTerm;
+});
+
+test("extractStructuredViews parses valid <render_view> and preserves invalid fallback", () => {
+  const input =
+    'Disk summary:\n<render_view>{"type":"table","headers":["Mount","Use"],"rows":[["/","99%"]]}</render_view>';
+  const { cleanText, views } = extractStructuredViews(input);
+  assert.equal(cleanText, "Disk summary:");
+  assert.equal(views.length, 1);
+  assert.equal(views[0].type, "table");
+
+  const bad = extractStructuredViews("<render_view>{not json}</render_view>");
+  assert.equal(bad.views.length, 0);
+  assert.match(bad.cleanText, /not json/);
+});
+
+test("fuzzy slash search and @ file autocomplete work", () => {
+  const perms = filterSlashCommands("/prm");
+  assert.ok(perms.some((c) => c.cmd === "/permissions"));
+
+  const files = completeFilePaths("@src/tui/", process.cwd());
+  assert.ok(files.some((f) => f.includes("App.tsx")));
+});
+
+test("ApprovalModal defaults to Deny (Safest) at index 0", () => {
+  assert.equal(APPROVAL_OPTIONS[0].choice, "deny");
 });

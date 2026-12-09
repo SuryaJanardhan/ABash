@@ -20,10 +20,12 @@ export interface ExecutionLimits {
   dailyNeuronLimit: number;
 }
 
+export type ThemeName = "dark" | "light" | "cyberpunk" | "monochrome" | "native";
+
 export interface AbashConfig {
   models: ModelConfig;
   limits: ExecutionLimits;
-  theme: "dark" | "light";
+  theme: ThemeName;
   tuiMode: "inline" | "fullscreen";
 }
 

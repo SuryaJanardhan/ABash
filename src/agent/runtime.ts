@@ -18,6 +18,7 @@ export interface AgentCallbacks {
   onCommandResult?: (call: BashToolCall, result: BashExecutionResult) => void;
   onStatus?: (message: string) => void;
   onCompaction?: (compactedCount: number) => void;
+  onMemoryRetrieved?: (count: number, layers: string[]) => void;
 }
 
 export interface AgentTurnResult {
@@ -104,6 +105,10 @@ export class AgentRuntime {
 
     const contextBlocks: string[] = [osSlice];
     if (memories.length > 0) {
+      callbacks.onMemoryRetrieved?.(
+        memories.length,
+        Array.from(new Set(memories.map((m) => m.layer)))
+      );
       contextBlocks.push(
         "Relevant local memories:\n" +
           memories.map((m) => `- [${m.layer}] ${m.content}`).join("\n")
