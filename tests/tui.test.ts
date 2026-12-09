@@ -54,9 +54,9 @@ test("extractStructuredViews parses valid <render_view> and preserves invalid fa
   assert.equal(views.length, 1);
   assert.equal(views[0].type, "table");
 
-  const bad = extractStructuredViews("<render_view>{not json}</render_view>");
+  const bad = extractStructuredViews("Before <render_view>{not json}</render_view> After");
   assert.equal(bad.views.length, 0);
-  assert.match(bad.cleanText, /not json/);
+  assert.equal(bad.cleanText, "Before  After");
 });
 
 test("fuzzy slash search and @ file autocomplete work", () => {

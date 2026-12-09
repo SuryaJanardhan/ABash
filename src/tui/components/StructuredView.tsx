@@ -24,8 +24,8 @@ export function extractStructuredViews(text: string): {
           views.push(parsed);
         }
       } catch {
-        // Fallback: keep plain text if invalid JSON
-        return jsonStr;
+        // Strip malformed <render_view> tags so raw XML never leaks into UI
+        return "";
       }
       return "";
     })
