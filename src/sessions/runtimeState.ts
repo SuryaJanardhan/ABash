@@ -63,14 +63,22 @@ export function clearRuntimeState(): void {
   }
 }
 
-export function stopActiveRuntime(): { stopped: boolean; pid?: number; message: string } {
+export async function stopActiveRuntime(): Promise<{ stopped: boolean; pid?: number; message: string }> {
   const state = readRuntimeState();
   if (!state) {
     return { stopped: false, message: "No active ABash session is running." };
   }
   try {
     process.kill(state.pid, "SIGTERM");
-    clearRuntimeState();
+    const deadline = Date.now() + 1500;
+    while (Date.now() < deadline && isProcessAlive(state.pid)) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (isProcessAlive(state.pid)) {
+      process.kill(state.pid, "SIGKILL");
+    }
+    const p = getPidFilePath();
+    if (fs.existsSync(p)) fs.unlinkSync(p);
     return {
       stopped: true,
       pid: state.pid,

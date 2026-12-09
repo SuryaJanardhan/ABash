@@ -196,7 +196,16 @@ async function runHeadlessPrompt(prompt: string): Promise<void> {
   }
 }
 
-async function runTui(resumeSessionId?: string): Promise<void> {
+async function runTui(resumeSessionId?: string, force = false): Promise<void> {
+  const existing = readRuntimeState();
+  if (existing && !force) {
+    console.log(
+      `${ANSI.yellow}ABash is already running (PID ${existing.pid}, session ${existing.sessionId}).${ANSI.reset}`
+    );
+    console.log(`${ANSI.dim}Run \`abash stop\` first or \`abash start --force\`.${ANSI.reset}`);
+    return;
+  }
+
   const config = loadConfig();
   const creds = loadCredentials();
   const tracker = new UsageTracker();
@@ -220,12 +229,19 @@ async function runTui(resumeSessionId?: string): Promise<void> {
 
   writeRuntimeState(session.id);
 
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     clearRuntimeState();
     memory.close();
   };
   process.on("exit", cleanup);
   process.on("SIGTERM", () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on("SIGHUP", () => {
     cleanup();
     process.exit(0);
   });
@@ -238,6 +254,7 @@ async function runTui(resumeSessionId?: string): Promise<void> {
       memory,
       sessionId: session.id,
       osLabel: `${profile.distro} ${profile.distroVersion}`,
+      credsMissing: !creds.accountId || !creds.apiToken,
     })
   );
 
@@ -328,11 +345,11 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd === "start") {
-    await runTui("latest");
+    await runTui("latest", args.includes("--force"));
     return;
   }
   if (cmd === "stop") {
-    const res = stopActiveRuntime();
+    const res = await stopActiveRuntime();
     console.log(res.message);
     return;
   }
@@ -341,7 +358,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd === "resume") {
-    await runTui(args[1] || "latest");
+    await runTui(args[1] && args[1] !== "--force" ? args[1] : "latest", args.includes("--force"));
     return;
   }
   if (cmd === "sessions") {

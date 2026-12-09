@@ -64,7 +64,7 @@ export function highlightBashTokens(command: string): StyledSpan[] {
 }
 
 export interface MarkdownLine {
-  kind: "heading" | "bullet" | "code" | "text" | "code_fence";
+  kind: "heading" | "bullet" | "numbered" | "blockquote" | "hr" | "table" | "code" | "text" | "code_fence";
   spans: StyledSpan[];
 }
 
@@ -92,6 +92,14 @@ export function parseMarkdownLines(markdown: string): MarkdownLine[] {
       continue;
     }
 
+    if (/^[-*_]{3,}\s*$/.test(line)) {
+      out.push({
+        kind: "hr",
+        spans: [{ text: "────────────────────────────────────────", color: "gray", dim: true }],
+      });
+      continue;
+    }
+
     const heading = line.match(/^(#{1,3})\s+(.+)$/);
     if (heading) {
       out.push({
@@ -101,11 +109,37 @@ export function parseMarkdownLines(markdown: string): MarkdownLine[] {
       continue;
     }
 
+    const quote = line.match(/^>\s?(.*)$/);
+    if (quote) {
+      out.push({
+        kind: "blockquote",
+        spans: [{ text: "┃ ", color: "magenta" }, ...parseInlineMarkdown(quote[1])],
+      });
+      continue;
+    }
+
     const bullet = line.match(/^\s*[-*]\s+(.+)$/);
     if (bullet) {
       out.push({
         kind: "bullet",
         spans: [{ text: "  • ", color: "cyan" }, ...parseInlineMarkdown(bullet[1])],
+      });
+      continue;
+    }
+
+    const numbered = line.match(/^\s*(\d+\.)\s+(.+)$/);
+    if (numbered) {
+      out.push({
+        kind: "numbered",
+        spans: [{ text: `  ${numbered[1]} `, color: "cyan", bold: true }, ...parseInlineMarkdown(numbered[2])],
+      });
+      continue;
+    }
+
+    if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
+      out.push({
+        kind: "table",
+        spans: [{ text: line, color: /^\|[\s:-]+\|$/.test(line.trim()) ? "gray" : "white" }],
       });
       continue;
     }

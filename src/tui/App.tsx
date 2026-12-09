@@ -14,11 +14,14 @@ import { loadAllSkills } from "../skills/loader.js";
 import { highlightBashTokens, parseMarkdownLines, StyledSpan } from "./highlight.js";
 import { getTheme, TuiTheme } from "./theme.js";
 
+type UiPhase = "idle" | "thinking" | "awaiting_approval" | "running_bash";
+
 interface FeedItem {
   id: string;
   kind: "banner" | "user" | "assistant" | "command" | "status" | "error";
   text: string;
-  detail?: string;
+  stdout?: string;
+  stderr?: string;
   exitCode?: number | null;
   durationMs?: number;
   expanded?: boolean;
@@ -38,7 +41,8 @@ type ActivePanel =
   | "sessions"
   | "settings"
   | "skills"
-  | "model";
+  | "model"
+  | "last_output";
 
 export interface AppProps {
   agent: AgentRuntime;
@@ -47,9 +51,11 @@ export interface AppProps {
   memory: MemoryStore;
   sessionId: string;
   osLabel: string;
+  credsMissing?: boolean;
 }
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const PULSE_FRAMES = ["●", "◉", "○", "◉"];
 const PERM_MODES: PermissionMode[] = ["always", "ask", "session", "deny"];
 const APPROVAL_OPTIONS: Array<{ key: string; num: string; label: string; choice: ApprovalChoice; color: string }> = [
   { key: "y", num: "1", label: "Yes, allow once", choice: "once", color: "greenBright" },
@@ -94,6 +100,11 @@ function renderQuotaBar(used: number, limit: number): string {
   return "█".repeat(filled) + "░".repeat(width - filled);
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
 const StaticFeedItem: React.FC<{
   item: FeedItem;
   theme: TuiTheme;
@@ -103,9 +114,10 @@ const StaticFeedItem: React.FC<{
   activeTier: string;
   cwd: string;
   cols: number;
-}> = ({ item, theme, osLabel, sessionId, activeModel, activeTier, cwd, cols }) => {
+  credsMissing?: boolean;
+}> = ({ item, theme, osLabel, sessionId, activeModel, activeTier, cwd, cols, credsMissing }) => {
   if (item.kind === "banner") {
-    const boxWidth = Math.min(82, Math.max(52, cols - 2));
+    const boxWidth = Math.min(84, Math.max(46, cols - 2));
     return (
       <Box flexDirection="column" marginBottom={1} width={boxWidth}>
         <Box borderStyle="round" borderColor={theme.accent} paddingX={2} flexDirection="column">
@@ -114,15 +126,20 @@ const StaticFeedItem: React.FC<{
             <Text color={theme.muted}> v0.2.0</Text>
           </Text>
           <Text color={theme.muted}>
-              {osLabel} • {cwd}
+            {osLabel} • {cwd}
           </Text>
           <Text color={theme.muted}>
-              Model: <Text color={theme.text}>{activeModel}</Text> ({activeTier}) • Session{" "}
+            Model: <Text color={theme.text}>{activeModel}</Text> ({activeTier}) • Session{" "}
             <Text color={theme.primary}>{sessionId}</Text>
           </Text>
           <Text color={theme.muted}>
-              / for commands • Ctrl+O expand outputs • Ctrl+C cancel
+            / for commands • Ctrl+O inspect output • Ctrl+C interrupt • Ctrl+D exit
           </Text>
+          {credsMissing ? (
+            <Text color={theme.warning} bold>
+              ! Cloudflare credentials missing. Run `abash auth` in another terminal or set env vars.
+            </Text>
+          ) : null}
         </Box>
       </Box>
     );
@@ -160,10 +177,15 @@ const StaticFeedItem: React.FC<{
   if (item.kind === "command") {
     const ok = item.exitCode === 0;
     const cmdSpans = highlightBashTokens(item.text);
-    const lines = (item.detail || "").split("\n").filter((l, i, arr) => i < arr.length - 1 || l !== "");
+    const outLines = (item.stdout || "").split("\n").filter((l, i, arr) => i < arr.length - 1 || l !== "");
+    const errLines = (item.stderr || "").split("\n").filter((l, i, arr) => i < arr.length - 1 || l !== "");
+    const totalLines = outLines.length + errLines.length;
+    const totalBytes = Buffer.byteLength((item.stdout || "") + (item.stderr || ""), "utf8");
+
     const maxPreview = item.expanded ? 30 : 4;
-    const shown = lines.slice(0, maxPreview);
-    const hiddenCount = Math.max(0, lines.length - maxPreview);
+    const shownOut = outLines.slice(0, maxPreview);
+    const shownErr = errLines.slice(0, Math.max(1, maxPreview - shownOut.length));
+    const hiddenCount = Math.max(0, totalLines - shownOut.length - shownErr.length);
 
     return (
       <Box flexDirection="column" marginBottom={1}>
@@ -179,19 +201,34 @@ const StaticFeedItem: React.FC<{
           <Text color={theme.muted}>)</Text>
           <Text color={ok ? theme.muted : theme.error}>
             {" "}
-            [{item.durationMs ?? 0}ms{ok ? "" : `, exit ${item.exitCode ?? "?"}`}]
+            [{item.durationMs ?? 0}ms{ok ? "" : `, exit ${item.exitCode ?? "?"}`}
+            {totalLines > 0 ? `, ${totalLines}L / ${formatBytes(totalBytes)}` : ""}]
           </Text>
         </Text>
-        {shown.map((l, idx) => (
-          <Text key={idx} color={ok ? theme.muted : theme.error}>
-            {idx === 0 ? "  ⎿  " : "     "}
-            {l}
-          </Text>
-        ))}
-        {hiddenCount > 0 && (
+        {totalLines === 0 ? (
           <Text color={theme.muted} dimColor>
-            {"     "}… +{hiddenCount} lines (Ctrl+O to expand future outputs)
+            {"  ⎿  "}(completed with no output)
           </Text>
+        ) : (
+          <>
+            {shownOut.map((l, idx) => (
+              <Text key={`o_${idx}`} color={theme.muted}>
+                {idx === 0 ? "  ⎿  " : "     "}
+                {l}
+              </Text>
+            ))}
+            {shownErr.map((l, idx) => (
+              <Text key={`e_${idx}`} color={theme.error}>
+                {shownOut.length === 0 && idx === 0 ? "  ⎿  " : "     "}
+                {l}
+              </Text>
+            ))}
+            {hiddenCount > 0 && (
+              <Text color={theme.primary} dimColor>
+                {"     "}… +{hiddenCount} lines (press Ctrl+O to inspect full output)
+              </Text>
+            )}
+          </>
         )}
       </Box>
     );
@@ -222,11 +259,12 @@ export const App: React.FC<AppProps> = ({
   memory,
   sessionId,
   osLabel,
+  credsMissing,
 }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
   const cols = (stdout as NodeJS.WriteStream | undefined)?.columns ?? 100;
-  const divider = "─".repeat(Math.max(40, cols - 2));
+  const divider = "─".repeat(Math.max(30, cols - 2));
 
   const [config, setConfig] = useState<AbashConfig>(initialConfig);
   const theme = getTheme(config.theme);
@@ -234,15 +272,17 @@ export const App: React.FC<AppProps> = ({
   const [feed, setFeed] = useState<FeedItem[]>([
     { id: "banner_0", kind: "banner", text: "" },
   ]);
+  const [lastCommand, setLastCommand] = useState<FeedItem | null>(null);
   const [streamingText, setStreamingText] = useState("");
   const [runningCommand, setRunningCommand] = useState<string | null>(null);
+  const [stepCount, setStepCount] = useState(0);
 
   const [inputValue, setInputValue] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
 
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<UiPhase>("idle");
   const [busyStartMs, setBusyStartMs] = useState(0);
   const [elapsedSec, setElapsedSec] = useState("0.0");
   const [spinnerIdx, setSpinnerIdx] = useState(0);
@@ -259,18 +299,23 @@ export const App: React.FC<AppProps> = ({
   const [usage, setUsage] = useState(tracker.getUsage());
 
   const abortRef = useRef<AbortController | null>(null);
+  const busy = phase !== "idle";
 
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => {
       setSpinnerIdx((i) => (i + 1) % SPINNER_FRAMES.length);
       setElapsedSec(((Date.now() - busyStartMs) / 1000).toFixed(1));
-    }, 85);
+    }, 80);
     return () => clearInterval(timer);
   }, [busy, busyStartMs]);
 
   const appendFeed = (item: Omit<FeedItem, "id">) => {
-    setFeed((prev) => [...prev, { ...item, id: `${Date.now()}_${Math.random()}` }]);
+    const full: FeedItem = { ...item, id: `${Date.now()}_${Math.random()}` };
+    setFeed((prev) => [...prev, full]);
+    if (full.kind === "command") {
+      setLastCommand(full);
+    }
   };
 
   const matchingSlash = inputValue.startsWith("/")
@@ -292,13 +337,14 @@ export const App: React.FC<AppProps> = ({
     if (trimmed === "/help") {
       appendFeed({
         kind: "status",
-        text: "Slash: /permissions /model /memory /sessions /skills /settings /compact /usage /theme /clear /exit | Keys: Ctrl+O expand, Ctrl+U clear line, Ctrl+C cancel",
+        text: "Slash: /permissions /model /memory /sessions /skills /settings /compact /usage /theme /clear /exit | Keys: Ctrl+O inspect output, Ctrl+U clear, Ctrl+D exit, Ctrl+C interrupt",
       });
       return;
     }
     if (trimmed === "/clear") {
       agent.reset();
       setFeed([{ id: `banner_${Date.now()}`, kind: "banner", text: "" }]);
+      setLastCommand(null);
       setContextTokens(agent.getContextTokens());
       return;
     }
@@ -357,7 +403,8 @@ export const App: React.FC<AppProps> = ({
     }
 
     appendFeed({ kind: "user", text: trimmed });
-    setBusy(true);
+    setPhase("thinking");
+    setStepCount(0);
     setBusyStartMs(Date.now());
     setElapsedSec("0.0");
     setStreamingText("");
@@ -376,26 +423,30 @@ export const App: React.FC<AppProps> = ({
             setStreamingText(accText);
           },
           onCommandPlanned: (call, policy) => {
+            setStepCount((s) => s + 1);
             setApprovalCursor(0);
             setRunningCommand(call.command);
+            setPhase("awaiting_approval");
             return new Promise<ApprovalChoice>((resolve) => {
               setPendingApproval({
                 command: call.command,
                 reason: call.reason,
                 policy,
-                resolve,
+                resolve: (choice) => {
+                  setPhase(choice === "deny" ? "thinking" : "running_bash");
+                  resolve(choice);
+                },
               });
             });
           },
           onCommandResult: (call, result) => {
+            setPhase("thinking");
             setRunningCommand(null);
-            const combined = [result.truncatedStdout.trim(), result.truncatedStderr.trim()]
-              .filter(Boolean)
-              .join("\n");
             appendFeed({
               kind: "command",
               text: call.command,
-              detail: combined || "(no output)",
+              stdout: result.truncatedStdout,
+              stderr: result.truncatedStderr,
               exitCode: result.exitCode,
               durationMs: result.durationMs,
               expanded: expandOutputs,
@@ -409,7 +460,9 @@ export const App: React.FC<AppProps> = ({
 
       setStreamingText("");
       setRunningCommand(null);
-      if (res.finalResponse) {
+      if (res.aborted) {
+        appendFeed({ kind: "status", text: `Interrupted after ${elapsedSec}s.` });
+      } else if (res.finalResponse) {
         appendFeed({ kind: "assistant", text: res.finalResponse });
       }
       setContextTokens(res.contextTokens);
@@ -417,9 +470,13 @@ export const App: React.FC<AppProps> = ({
     } catch (err) {
       setStreamingText("");
       setRunningCommand(null);
-      appendFeed({ kind: "error", text: (err as Error).message });
+      if ((err as Error).name === "AbortError") {
+        appendFeed({ kind: "status", text: `Interrupted after ${elapsedSec}s.` });
+      } else {
+        appendFeed({ kind: "error", text: (err as Error).message });
+      }
     } finally {
-      setBusy(false);
+      setPhase("idle");
       abortRef.current = null;
     }
   };
@@ -427,15 +484,40 @@ export const App: React.FC<AppProps> = ({
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
       if (busy && abortRef.current) {
+        if (pendingApproval) {
+          const res = pendingApproval.resolve;
+          setPendingApproval(null);
+          res("deny");
+        }
         abortRef.current.abort();
+        return;
+      }
+      if (activePanel) {
+        setActivePanel(null);
+        return;
+      }
+      if (inputValue.length > 0) {
+        setInputValue("");
+        setCursorPos(0);
         return;
       }
       exit();
       return;
     }
 
+    if (key.ctrl && input === "d" && !busy && inputValue.length === 0) {
+      exit();
+      return;
+    }
+
     if (key.ctrl && input === "o") {
-      setExpandOutputs((v) => !v);
+      if (activePanel === "last_output") {
+        setActivePanel(null);
+      } else if (lastCommand) {
+        setActivePanel("last_output");
+      } else {
+        setExpandOutputs((v) => !v);
+      }
       return;
     }
 
@@ -465,6 +547,11 @@ export const App: React.FC<AppProps> = ({
         if (choice === "deny") setRunningCommand(null);
         res(choice);
       }
+      return;
+    }
+
+    if (busy && key.escape && abortRef.current) {
+      abortRef.current.abort();
       return;
     }
 
@@ -619,9 +706,10 @@ export const App: React.FC<AppProps> = ({
       return;
     }
     if (input && !key.ctrl && !key.meta) {
-      const next = inputValue.slice(0, cursorPos) + input + inputValue.slice(cursorPos);
+      const clean = input.replace(/[\r\n]+/g, " ");
+      const next = inputValue.slice(0, cursorPos) + clean + inputValue.slice(cursorPos);
       setInputValue(next);
-      setCursorPos(cursorPos + input.length);
+      setCursorPos(cursorPos + clean.length);
       setSlashCursor(0);
     }
   });
@@ -633,9 +721,12 @@ export const App: React.FC<AppProps> = ({
   );
   const quotaBar = renderQuotaBar(usage.estimatedNeurons, config.limits.dailyNeuronLimit);
 
-  const beforeCursor = inputValue.slice(0, cursorPos);
-  const cursorChar = inputValue[cursorPos] ?? " ";
-  const afterCursor = inputValue.slice(cursorPos + 1);
+  const clampedCursor = Math.max(0, Math.min(cursorPos, inputValue.length));
+  const beforeCursor = inputValue.slice(0, clampedCursor);
+  const cursorChar = inputValue[clampedCursor] ?? " ";
+  const afterCursor = inputValue.slice(clampedCursor + 1);
+
+  const pulse = PULSE_FRAMES[Math.floor(spinnerIdx / 2) % PULSE_FRAMES.length];
 
   return (
     <Box flexDirection="column" paddingX={1}>
@@ -651,6 +742,7 @@ export const App: React.FC<AppProps> = ({
             activeTier={config.models.activeTier}
             cwd={process.cwd()}
             cols={cols}
+            credsMissing={credsMissing}
           />
         )}
       </Static>
@@ -660,7 +752,7 @@ export const App: React.FC<AppProps> = ({
           {parseMarkdownLines(streamingText).map((line, idx) => (
             <Box key={idx}>
               <Text color={theme.accent} bold>
-                {idx === 0 ? "⏺ " : "  "}
+                {idx === 0 ? `${pulse} ` : "  "}
               </Text>
               <Text>{renderSpans(line.spans, theme.text)}</Text>
             </Box>
@@ -674,9 +766,13 @@ export const App: React.FC<AppProps> = ({
             {SPINNER_FRAMES[spinnerIdx]}{" "}
           </Text>
           <Text color={theme.text}>
-            {runningCommand ? `Bash(${runningCommand.slice(0, 56)})` : "Thinking…"}
+            {phase === "running_bash" && runningCommand
+              ? `Running Bash(${runningCommand.slice(0, 52)})`
+              : stepCount > 0
+                ? `Step ${stepCount} • Reasoning…`
+                : "Thinking…"}
           </Text>
-          <Text color={theme.muted}> ({elapsedSec}s • Ctrl+C to interrupt)</Text>
+          <Text color={theme.muted}> ({elapsedSec}s • Esc or Ctrl+C to interrupt)</Text>
         </Box>
       )}
 
@@ -713,6 +809,17 @@ export const App: React.FC<AppProps> = ({
               </Text>
             ))}
           </Box>
+        </Box>
+      )}
+
+      {activePanel === "last_output" && lastCommand && (
+        <Box borderStyle="round" borderColor={theme.primary} paddingX={2} flexDirection="column" marginBottom={1}>
+          <Text bold color={theme.primary}>
+            Last Bash Output <Text color={theme.muted}>(Ctrl+O or Esc to close)</Text>
+          </Text>
+          <Text color={theme.command}>$ {lastCommand.text}</Text>
+          {lastCommand.stdout ? <Text color={theme.text}>{lastCommand.stdout.trimEnd()}</Text> : null}
+          {lastCommand.stderr ? <Text color={theme.error}>{lastCommand.stderr.trimEnd()}</Text> : null}
         </Box>
       )}
 
@@ -859,7 +966,7 @@ export const App: React.FC<AppProps> = ({
 
           <Box justifyContent="space-between" paddingX={1}>
             <Text color={theme.muted}>
-              {activeModel} ({config.models.activeTier}) • {expandOutputs ? "expanded" : "compact"}
+              {activeModel} ({config.models.activeTier}) • {lastCommand ? "Ctrl+O inspect last" : "ready"}
             </Text>
             <Text color={pctQuota > 85 ? theme.error : theme.success}>
               [{quotaBar}] {pctQuota}% ({usage.estimatedNeurons}/{config.limits.dailyNeuronLimit}) • ~{contextTokens} tok
