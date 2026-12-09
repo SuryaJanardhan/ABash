@@ -4,7 +4,7 @@ import { completeFilePaths, filterSlashCommands } from "../src/tui/autocomplete.
 import { APPROVAL_OPTIONS } from "../src/tui/components/ApprovalModal.js";
 import { extractStructuredViews } from "../src/tui/components/StructuredView.js";
 import { highlightBashTokens, parseMarkdownLines } from "../src/tui/highlight.js";
-import { resolveTokens } from "../src/tui/tokens.js";
+import { gradientSpans, resolveTokens } from "../src/tui/tokens.js";
 
 test("highlightBashTokens colors executables, flags, paths, and pipes", () => {
   const spans = highlightBashTokens("sudo apt install -y /tmp/pkg | grep ok");
@@ -69,4 +69,26 @@ test("fuzzy slash search and @ file autocomplete work", () => {
 
 test("ApprovalModal defaults to Deny (Safest) at index 0", () => {
   assert.equal(APPROVAL_OPTIONS[0].choice, "deny");
+});
+
+test("gradientSpans interpolates hex colors and supports tokyonight/catppuccin themes", () => {
+  const prevTerm = process.env.TERM;
+  const prevNoColor = process.env.NO_COLOR;
+  delete process.env.NO_COLOR;
+  process.env.TERM = "xterm-256color";
+
+  const tn = resolveTokens("tokyonight");
+  assert.equal(tn.primary, "#7aa2f7");
+  const cp = resolveTokens("catppuccin");
+  assert.equal(cp.primary, "#cba6f7");
+
+  const spans = gradientSpans("ABash", "#a78bfa", "#22d3ee");
+  assert.equal(spans.length, 5);
+  assert.equal(spans[0].color, "#a78bfa");
+  assert.equal(spans[4].color, "#22d3ee");
+
+  if (prevNoColor === undefined) delete process.env.NO_COLOR;
+  else process.env.NO_COLOR = prevNoColor;
+  if (prevTerm === undefined) delete process.env.TERM;
+  else process.env.TERM = prevTerm;
 });

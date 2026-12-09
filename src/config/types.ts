@@ -20,7 +20,14 @@ export interface ExecutionLimits {
   dailyNeuronLimit: number;
 }
 
-export type ThemeName = "dark" | "light" | "cyberpunk" | "monochrome" | "native";
+export type ThemeName =
+  | "dark"
+  | "light"
+  | "cyberpunk"
+  | "monochrome"
+  | "native"
+  | "tokyonight"
+  | "catppuccin";
 
 export interface AbashConfig {
   models: ModelConfig;

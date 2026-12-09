@@ -18,7 +18,15 @@ export const SETTINGS_CATEGORIES = [
   { id: "advanced", label: "Advanced", desc: "Step limits, retries & restore defaults" },
 ] as const;
 
-export const THEME_ORDER: ThemeName[] = ["dark", "light", "cyberpunk", "monochrome", "native"];
+export const THEME_ORDER: ThemeName[] = [
+  "dark",
+  "tokyonight",
+  "catppuccin",
+  "light",
+  "cyberpunk",
+  "monochrome",
+  "native",
+];
 
 export interface SettingsPanelProps {
   config: AbashConfig;

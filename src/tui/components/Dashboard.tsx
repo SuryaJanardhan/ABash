@@ -1,6 +1,6 @@
 import React from "react";
 import { Box, Text } from "ink";
-import { ABASH_LOGO_ASCII, ABASH_LOGO_UNICODE, DesignTokens } from "../tokens.js";
+import { ABASH_LOGO_ASCII, ABASH_LOGO_UNICODE, DesignTokens, gradientSpans } from "../tokens.js";
 
 export interface DashboardProps {
   tokens: DesignTokens;
@@ -51,20 +51,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
     <Box flexDirection="column" marginBottom={1} width={boxWidth}>
       <Box borderStyle="round" borderColor={tokens.border} paddingX={2} flexDirection="column">
         <Box flexDirection="column" marginBottom={1}>
-          {logoLines.map((line, idx) => (
-            <Text key={idx}>
-              <Text bold color={tokens.primary}>
-                {line}
+          {logoLines.map((line, idx) => {
+            const grad = gradientSpans(line, tokens.primary, tokens.secondary);
+            return (
+              <Text key={idx}>
+                {grad.map((g, gi) => (
+                  <Text key={gi} bold color={g.color}>
+                    {g.char}
+                  </Text>
+                ))}
+                {idx === 0 ? (
+                  <Text color={tokens.secondary} bold>
+                    {"   "}Abash v{version}
+                  </Text>
+                ) : (
+                  <Text color={tokens.muted}>{"  "}One tool. Infinite possibilities.</Text>
+                )}
               </Text>
-              {idx === 0 ? (
-                <Text color={tokens.secondary} bold>
-                  {"   "}Abash v{version}
-                </Text>
-              ) : (
-                <Text color={tokens.muted}>{"  "}One tool. Infinite possibilities.</Text>
-              )}
-            </Text>
-          ))}
+            );
+          })}
         </Box>
 
         {narrow ? (
@@ -120,9 +125,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         <Box marginTop={1}>
           <Text color={tokens.muted}>
-            <Text color={tokens.secondary}>/</Text> commands • <Text color={tokens.secondary}>@</Text> files •{" "}
-            <Text color={tokens.secondary}>Ctrl+O</Text> inspect • <Text color={tokens.secondary}>Ctrl+Y</Text> copy •{" "}
-            <Text color={tokens.secondary}>Ctrl+C</Text> interrupt
+            <Text color={tokens.secondary}>Ctrl+P</Text> palette • <Text color={tokens.secondary}>/</Text> commands •{" "}
+            <Text color={tokens.secondary}>@</Text> files • <Text color={tokens.secondary}>Ctrl+O</Text> details •{" "}
+            <Text color={tokens.secondary}>Ctrl+Y</Text> copy
           </Text>
         </Box>
 

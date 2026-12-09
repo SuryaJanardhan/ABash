@@ -10,10 +10,11 @@ import { MemoryLayer, MemoryStore } from "../memory/store.js";
 import { UsageTracker } from "../provider/usage.js";
 import { CapabilityCategory, PermissionMode, PolicyEvaluation } from "../security/policy.js";
 import { loadAllSkills } from "../skills/loader.js";
-import { completeFilePaths, filterSlashCommands } from "./autocomplete.js";
+import { completeFilePaths, filterSlashCommands, fuzzyMatch, SLASH_COMMANDS } from "./autocomplete.js";
 import { copyToClipboard } from "./clipboard.js";
 import { APPROVAL_OPTIONS, ApprovalModal } from "./components/ApprovalModal.js";
 import { BashBlock, BashExecStatus } from "./components/BashBlock.js";
+import { CommandPalette } from "./components/CommandPalette.js";
 import { Composer } from "./components/Composer.js";
 import { Dashboard } from "./components/Dashboard.js";
 import { Spinner } from "./components/Spinner.js";
@@ -57,7 +58,8 @@ type ActivePanel =
   | "memory"
   | "model"
   | "skills"
-  | "inspect";
+  | "inspect"
+  | "palette";
 
 export interface AppProps {
   agent: AgentRuntime;
@@ -222,6 +224,7 @@ export const App: React.FC<AppProps> = ({
 
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   const [panelCursor, setPanelCursor] = useState(0);
+  const [paletteQuery, setPaletteQuery] = useState("");
   const [slashCursor, setSlashCursor] = useState(0);
   const [pathCursor, setPathCursor] = useState(0);
 
@@ -330,6 +333,14 @@ export const App: React.FC<AppProps> = ({
     if (trimmed === "/inspect") {
       setPanelCursor(0);
       setActivePanel("inspect");
+      return;
+    }
+    if (trimmed === "/details") {
+      setExpandOutputs((v) => {
+        const next = !v;
+        appendFeed({ kind: "status", text: `Bash output details: ${next ? "expanded" : "compact"}.` });
+        return next;
+      });
       return;
     }
     if (trimmed === "/trace") {
@@ -483,6 +494,17 @@ export const App: React.FC<AppProps> = ({
       return;
     }
 
+    if (key.ctrl && input === "p" && !busy && !pendingApproval) {
+      if (activePanel === "palette") {
+        setActivePanel(null);
+      } else {
+        setPaletteQuery("");
+        setPanelCursor(0);
+        setActivePanel("palette");
+      }
+      return;
+    }
+
     if (key.ctrl && input === "o") {
       if (activePanel === "inspect") {
         setActivePanel(null);
@@ -551,6 +573,31 @@ export const App: React.FC<AppProps> = ({
       }
       if (key.downArrow) {
         setPanelCursor((c) => c + 1);
+        return;
+      }
+
+      if (activePanel === "palette") {
+        const filtered = paletteQuery.trim()
+          ? SLASH_COMMANDS.filter(
+              (c) => fuzzyMatch(paletteQuery.trim(), c.cmd.slice(1)) || fuzzyMatch(paletteQuery.trim(), c.desc)
+            )
+          : SLASH_COMMANDS;
+        if (key.return && filtered.length > 0) {
+          const chosen = filtered[panelCursor % filtered.length];
+          setActivePanel(null);
+          setPaletteQuery("");
+          void handleSubmitPrompt(chosen.cmd);
+          return;
+        }
+        if (key.backspace || key.delete) {
+          setPaletteQuery((q) => q.slice(0, -1));
+          setPanelCursor(0);
+          return;
+        }
+        if (input && !key.ctrl && !key.meta) {
+          setPaletteQuery((q) => q + input);
+          setPanelCursor(0);
+        }
         return;
       }
 
@@ -948,6 +995,10 @@ export const App: React.FC<AppProps> = ({
           cursor={approvalCursor}
           tokens={tokens}
         />
+      ) : null}
+
+      {activePanel === "palette" ? (
+        <CommandPalette query={paletteQuery} cursor={panelCursor} tokens={tokens} />
       ) : null}
 
       {activePanel === "settings" ? (

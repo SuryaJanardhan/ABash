@@ -69,7 +69,7 @@ export const BashBlock: React.FC<BashBlockProps> = ({
     <Box flexDirection="column" marginBottom={1}>
       <Text>
         <Text color={badge.color} bold>
-          {badge.glyph}{" "}
+          ┃ {badge.glyph}{" "}
         </Text>
         <Text bold color={tokens.fg}>
           Bash

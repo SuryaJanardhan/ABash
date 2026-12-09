@@ -88,7 +88,66 @@ export const THEMES: Record<ThemeName, Omit<DesignTokens, "noColor" | "unicode">
     userBg: undefined,
     command: "cyan",
   },
+  tokyonight: {
+    name: "tokyonight",
+    primary: "#7aa2f7",
+    secondary: "#7dcfff",
+    user: "#bb9af7",
+    success: "#9ece6a",
+    warning: "#e0af68",
+    error: "#f7768e",
+    muted: "#565f89",
+    fg: "#c0caf5",
+    border: "#3b4261",
+    userBg: "#24283b",
+    command: "#7dcfff",
+  },
+  catppuccin: {
+    name: "catppuccin",
+    primary: "#cba6f7",
+    secondary: "#94e2d5",
+    user: "#89b4fa",
+    success: "#a6e3a1",
+    warning: "#f9e2af",
+    error: "#f38ba8",
+    muted: "#6c7086",
+    fg: "#cdd6f4",
+    border: "#45475a",
+    userBg: "#313244",
+    command: "#89dceb",
+  },
 };
+
+export function interpolateHex(hexA: string, hexB: string, t: number): string {
+  const a = hexA.replace("#", "");
+  const b = hexB.replace("#", "");
+  if (a.length !== 6 || b.length !== 6) return hexA;
+  const r1 = parseInt(a.slice(0, 2), 16);
+  const g1 = parseInt(a.slice(2, 4), 16);
+  const b1 = parseInt(a.slice(4, 6), 16);
+  const r2 = parseInt(b.slice(0, 2), 16);
+  const g2 = parseInt(b.slice(2, 4), 16);
+  const b2 = parseInt(b.slice(4, 6), 16);
+  const r = Math.round(r1 + (r2 - r1) * t).toString(16).padStart(2, "0");
+  const g = Math.round(g1 + (g2 - g1) * t).toString(16).padStart(2, "0");
+  const bl = Math.round(b1 + (b2 - b1) * t).toString(16).padStart(2, "0");
+  return `#${r}${g}${bl}`;
+}
+
+export function gradientSpans(
+  text: string,
+  startHex: string | undefined,
+  endHex: string | undefined
+): Array<{ char: string; color: string | undefined }> {
+  const chars = Array.from(text);
+  if (!startHex || !endHex || !startHex.startsWith("#") || !endHex.startsWith("#") || chars.length <= 1) {
+    return chars.map((c) => ({ char: c, color: startHex }));
+  }
+  return chars.map((c, idx) => ({
+    char: c,
+    color: interpolateHex(startHex, endHex, idx / (chars.length - 1)),
+  }));
+}
 
 export function isNoColor(): boolean {
   return Boolean(process.env.NO_COLOR) || process.env.TERM === "dumb";

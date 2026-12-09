@@ -65,7 +65,7 @@ ${ANSI.bold}Provider & Diagnostics:${ANSI.reset}
   abash doctor                Check OS, credentials, and API connectivity
 
 ${ANSI.bold}Themes:${ANSI.reset}
-  dark, light, cyberpunk, monochrome, native
+  dark, tokyonight, catppuccin, light, cyberpunk, monochrome, native
 
 ${ANSI.bold}Examples:${ANSI.reset}
   abash                       Start interactive TUI
@@ -418,7 +418,15 @@ async function main(): Promise<void> {
   }
   if (cmd === "settings") {
     const cfg = loadConfig();
-    const validThemes = ["dark", "light", "cyberpunk", "monochrome", "native"] as const;
+    const validThemes = [
+      "dark",
+      "light",
+      "cyberpunk",
+      "monochrome",
+      "native",
+      "tokyonight",
+      "catppuccin",
+    ] as const;
     if (args[1] === "theme" && validThemes.includes(args[2] as (typeof validThemes)[number])) {
       cfg.theme = args[2] as (typeof validThemes)[number];
       saveConfig(cfg);

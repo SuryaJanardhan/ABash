@@ -61,7 +61,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     <Box justifyContent="space-between" paddingX={1}>
       <Text>
         <Text color={stateColor} bold>
-          ● {agentState}
+          ● {agentState.toUpperCase()}
         </Text>
         {durationSec && agentState !== "idle" ? (
           <Text color={tokens.muted}> ({durationSec}s)</Text>
@@ -72,7 +72,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         {!narrow ? (
           <Text color={tokens.muted}>
             {" "}
-            • {shortDir} • {permissionMode}
+            • {shortDir} • Ctrl+P palette
           </Text>
         ) : null}
         {ultraWide ? <Text color={tokens.primary}> • {sessionId}</Text> : null}

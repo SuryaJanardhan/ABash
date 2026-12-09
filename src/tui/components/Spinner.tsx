@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Box, Text } from "ink";
-import { DesignTokens } from "../tokens.js";
+import { DesignTokens, gradientSpans } from "../tokens.js";
 
-const FRAMES_UNICODE = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const FRAMES_UNICODE = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 const FRAMES_ASCII = ["|", "/", "-", "\\"];
 
 export interface SpinnerProps {
@@ -23,13 +23,18 @@ export const Spinner: React.FC<SpinnerProps> = ({ label, startedAtMs, tokens, hi
   const frames = tokens.unicode ? FRAMES_UNICODE : FRAMES_ASCII;
   const frame = frames[tick % frames.length];
   const elapsed = ((Date.now() - startedAtMs) / 1000).toFixed(1);
+  const grad = gradientSpans(label, tokens.primary, tokens.secondary);
 
   return (
     <Box marginBottom={1}>
-      <Text color={tokens.primary} bold>
+      <Text color={tokens.secondary} bold>
         {frame}{" "}
       </Text>
-      <Text color={tokens.fg}>{label}</Text>
+      {grad.map((g, i) => (
+        <Text key={i} color={g.color}>
+          {g.char}
+        </Text>
+      ))}
       <Text color={tokens.muted}>
         {" "}
         ({elapsed}s{hint ? ` • ${hint}` : ""})

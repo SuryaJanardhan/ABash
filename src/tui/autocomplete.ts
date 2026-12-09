@@ -16,6 +16,7 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
   { cmd: "/model", desc: "Select & filter Cloudflare models" },
   { cmd: "/skills", desc: "Inspect loaded Linux skills" },
   { cmd: "/inspect", desc: "Inspect any Bash command output in session", shortcut: "Ctrl+O" },
+  { cmd: "/details", desc: "Toggle expanded Bash output details", shortcut: "Ctrl+O" },
   { cmd: "/trace", desc: "Toggle per-turn observability trace output" },
   { cmd: "/compact", desc: "Compact older context messages" },
   { cmd: "/usage", desc: "Show Cloudflare Neuron usage" },
