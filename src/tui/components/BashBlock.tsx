@@ -65,14 +65,12 @@ export const BashBlock: React.FC<BashBlockProps> = ({
   const totalLines = outLines.length + errLines.length;
   const totalBytes = Buffer.byteLength(stdout + stderr, "utf8");
 
-  const maxOut = expanded ? 35 : 4;
+  const maxOut = expanded ? 35 : 0;
   const shownOut = outLines.slice(0, maxOut);
-  // Never hide critical stderr lines inside collapsed output
-  const shownErr = errLines.slice(0, expanded ? 35 : 8);
-  const hiddenOut = Math.max(0, outLines.length - shownOut.length);
+  const shownErr = expanded ? errLines.slice(0, 35) : errLines.slice(0, 1);
 
   return (
-    <Box flexDirection="column" marginBottom={1}>
+    <Box flexDirection="column" marginBottom={expanded ? 1 : 0}>
       <Text>
         <Text color={badge.color} bold>
           ┃ {badge.glyph}{" "}
@@ -94,19 +92,13 @@ export const BashBlock: React.FC<BashBlockProps> = ({
           {" "}
           [{badge.label}
           {durationMs !== undefined ? ` • ${durationMs}ms` : ""}
-          {totalLines > 0 ? ` • ${totalLines}L / ${formatBytes(totalBytes)}` : ""}]
+          {totalLines > 0 ? ` • ${totalLines}L` : ""}]
         </Text>
       </Text>
 
-      {cwd && cwd !== process.cwd() ? (
+      {expanded && cwd && cwd !== process.cwd() ? (
         <Text color={tokens.muted} dimColor>
           {"  "}cwd: {cwd}
-        </Text>
-      ) : null}
-
-      {totalLines === 0 && (status === "completed" || status === "failed") ? (
-        <Text color={tokens.muted} dimColor>
-          {"  ⎿  "}(completed with no output)
         </Text>
       ) : null}
 
@@ -123,12 +115,6 @@ export const BashBlock: React.FC<BashBlockProps> = ({
           {l}
         </Text>
       ))}
-
-      {hiddenOut > 0 ? (
-        <Text color={tokens.secondary} dimColor>
-          {"     "}… +{hiddenOut} stdout lines (Ctrl+O to expand)
-        </Text>
-      ) : null}
     </Box>
   );
 };
