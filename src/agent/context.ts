@@ -67,8 +67,8 @@ export function assembleBudgetedContext(
 }
 
 /**
- * Builds the ephemeral API message payload without mutating stored clean history
- * with stale <local_context> blobs from earlier turns.
+ * Builds the ephemeral API message payload without mutating stored clean history.
+ * Injects compact context into the system message so small models never echo <local_context> blocks.
  */
 export function buildEphemeralMessages(
   history: ChatMessage[],
@@ -76,14 +76,12 @@ export function buildEphemeralMessages(
 ): ChatMessage[] {
   if (!localContextBlock.trim() || history.length === 0) return history;
   const copy = [...history];
-  for (let i = copy.length - 1; i >= 0; i--) {
-    if (copy[i].role === "user" && copy[i].content && !copy[i].content?.startsWith("Command result")) {
-      copy[i] = {
-        ...copy[i],
-        content: `${copy[i].content}\n\n<local_context>\n${localContextBlock}\n</local_context>`,
-      };
-      break;
-    }
+  const sys = copy[0];
+  if (sys && sys.role === "system") {
+    copy[0] = {
+      ...sys,
+      content: `${sys.content ?? ""}\n\nEnvironment & Context:\n${localContextBlock}`,
+    };
   }
   return copy;
 }

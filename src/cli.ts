@@ -192,6 +192,10 @@ async function runHeadlessPrompt(prompt: string, inspect = false): Promise<void>
         if (policy.reasons.length > 0) {
           console.log(`${ANSI.dim}Flags: ${policy.reasons.join("; ")}${ANSI.reset}`);
         }
+        if (!input.isTTY) {
+          console.log(`${ANSI.red}Non-interactive mode: denied approval-required command.${ANSI.reset}`);
+          return "deny";
+        }
         const ans = (await rl.question("Allow? [y] once / [s] session / [a] always / [n] deny: "))
           .trim()
           .toLowerCase();

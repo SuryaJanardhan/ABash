@@ -41,8 +41,8 @@ test("assembleBudgetedContext enforces token cap and buildEphemeralMessages keep
     { role: "user" as const, content: "check ram" },
   ];
   const payload = buildEphemeralMessages(history, res.localContextBlock);
-  assert.match(payload[1].content ?? "", /<local_context>/);
-  assert.doesNotMatch(history[1].content, /<local_context>/);
+  assert.match(payload[0].content ?? "", /Environment & Context:/);
+  assert.doesNotMatch(history[0].content, /Environment & Context:/);
 });
 
 test("resolveMentionedPaths finds case-insensitive nearby folders", () => {

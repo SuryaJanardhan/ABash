@@ -10,7 +10,7 @@ export interface ComplexityAssessment {
 }
 
 const CONVERSATIONAL_PATTERNS = [
-  /^(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)[!?. ]*$/i,
+  /^(?:hi(?:\s+there)?|hello(?:\s+there)?|hey(?:\s+there)?|yo|sup|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)[!?. ]*$/i,
   /^(?:who\s+are\s+you|what\s+(?:can\s+you\s+do|is\s+abash)|why\s+(?:are|r)\s+(?:you|u)\s+.*|how\s+(?:are|r)\s+(?:you|u))[!?. ]*$/i,
 ];
 
