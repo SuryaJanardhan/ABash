@@ -150,13 +150,17 @@ test("ResponseCache caches simple responses and invalidates on mutation", () => 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abash-cache-"));
   const cache = new ResponseCache(path.join(tmpDir, "cache.json"), 60_000);
 
-  cache.set("check ram", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast", "4.7 GB free");
-  const hit = cache.get("  check   ram ", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast");
+  cache.set("who are you", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast", "I am ABash");
+  const hit = cache.get("  who   are  you ", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast");
   assert.ok(hit);
-  assert.equal(hit.response, "4.7 GB free");
+  assert.equal(hit.response, "I am ABash");
 
   cache.invalidateAll();
-  assert.equal(cache.get("check ram", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast"), null);
+  assert.equal(cache.get("who are you", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast"), null);
+
+  // Time-sensitive / dynamic queries must never be cached
+  cache.set("what time is it", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast", "12:00");
+  assert.equal(cache.get("what time is it", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast"), null);
 
   const ref = createEmptyReferents();
   ref.lastObjective = "Clean downloads";

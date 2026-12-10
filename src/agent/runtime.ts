@@ -103,15 +103,27 @@ export class AgentRuntime {
 
   public loadHistory(messages: Array<{ role: string; content: string }>): void {
     this.reset();
-    for (const m of messages) {
-      if (m.role === "user" || m.role === "assistant") {
-        this.history.push({ role: m.role, content: m.content });
-      }
-    }
     if (this.memory && this.sessionId) {
+      const sess = this.memory.getSession(this.sessionId);
+      if (sess?.summary) {
+        this.history.push({ role: "user", content: sess.summary });
+      }
+      if (sess?.taskStateJson && sess.taskStateJson !== "{}") {
+        try {
+          this.taskState = JSON.parse(sess.taskStateJson) as TaskState;
+        } catch {
+          // ignore malformed taskStateJson
+        }
+      }
       const events = this.memory.getSessionEvents(this.sessionId, 200);
       if (events.length > 0) {
         this.referents = reconstructReferentsFromEvents(events);
+      }
+    }
+    const recent = messages.slice(-20);
+    for (const m of recent) {
+      if (m.role === "user" || m.role === "assistant") {
+        this.history.push({ role: m.role, content: m.content });
       }
     }
   }
@@ -330,13 +342,26 @@ export class AgentRuntime {
           : this.history;
 
       const modelStart = Date.now();
+      let suppressTagStream = false;
       const completion = await this.provider.chat({
         model: activeModel,
         fallbackModel: this.config.models.fallback,
         messages: payloadMessages,
         disableTools: assessment.conversationalOnly,
         signal,
-        onToken: callbacks.onToken,
+        onToken: callbacks.onToken
+          ? (chunk) => {
+              if (chunk.includes("<bash_cmd>") || chunk.includes("<render_view>")) {
+                suppressTagStream = true;
+              }
+              if (!suppressTagStream) {
+                callbacks.onToken?.(chunk);
+              }
+              if (chunk.includes("</bash_cmd>") || chunk.includes("</render_view>")) {
+                suppressTagStream = false;
+              }
+            }
+          : undefined,
       });
       trace.modelCalls++;
       trace.modelLatencyMs += Date.now() - modelStart;

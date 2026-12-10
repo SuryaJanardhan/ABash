@@ -42,6 +42,20 @@ test("PermissionEngine blocks sensitive paths and flags destructive/bypass comma
   const priv = engine.evaluate("sudo systemctl restart bluetooth");
   assert.equal(priv.decision, "ask");
   assert.equal(priv.privileged, true);
+
+  const findExec = engine.evaluate("find /tmp -name '*.log' -exec rm -rf {} +");
+  assert.equal(findExec.decision, "ask");
+  assert.equal(findExec.bypassRisk, true);
+
+  const findDel = engine.evaluate("find /tmp -type f -delete");
+  assert.equal(findDel.decision, "ask");
+
+  const gitReset = engine.evaluate("git reset --hard HEAD~1");
+  assert.equal(gitReset.decision, "ask");
+  assert.equal(gitReset.destructive, true);
+
+  const ddSensitive = engine.evaluate("dd if=/dev/zero of=/etc/shadow");
+  assert.equal(ddSensitive.decision, "deny");
 });
 
 test("PermissionEngine resolves symlinks pointing to sensitive files", () => {

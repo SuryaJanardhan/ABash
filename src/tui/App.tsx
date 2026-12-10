@@ -221,6 +221,7 @@ export const App: React.FC<AppProps> = ({
   // Panel-specific states
   const [memLayer, setMemLayer] = useState<MemoryLayer | "all">("all");
   const [sessFilter, setSessFilter] = useState("");
+  const [sessSearchMode, setSessSearchMode] = useState(false);
   const [sessConfirmDelete, setSessConfirmDelete] = useState<string | null>(null);
   const [sessStatusMsg, setSessStatusMsg] = useState<string | undefined>(undefined);
 
@@ -300,6 +301,8 @@ export const App: React.FC<AppProps> = ({
     }
     if (trimmed === "/sessions") {
       setPanelCursor(0);
+      setSessFilter("");
+      setSessSearchMode(false);
       setSessConfirmDelete(null);
       setSessStatusMsg(undefined);
       setActivePanel("sessions");
@@ -674,6 +677,26 @@ export const App: React.FC<AppProps> = ({
       }
 
       if (activePanel === "sessions") {
+        if (sessSearchMode) {
+          if (key.escape || key.return) {
+            setSessSearchMode(false);
+            return;
+          }
+          if (key.backspace || key.delete) {
+            setSessFilter((q) => q.slice(0, -1));
+            setPanelCursor(0);
+            return;
+          }
+          if (input && !key.ctrl && !key.meta) {
+            setSessFilter((q) => q + input);
+            setPanelCursor(0);
+          }
+          return;
+        }
+        if (input === "/") {
+          setSessSearchMode(true);
+          return;
+        }
         const list = sessFilter ? memory.searchSessions(sessFilter) : memory.listSessions(20);
         const target = list[panelCursor % Math.max(1, list.length)];
         if (sessConfirmDelete) {

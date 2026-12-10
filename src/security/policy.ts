@@ -237,6 +237,31 @@ export class PermissionEngine {
       } else if (effectiveExe === "docker" && effectiveArgs.some((a) => ["rm", "rmi", "prune", "system"].includes(a))) {
         categories.add("fileDelete");
         reasons.push("Docker resource cleanup");
+      } else if (effectiveExe === "find") {
+        if (
+          effectiveArgs.some((a) =>
+            ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf"].includes(a)
+          )
+        ) {
+          categories.add("fileDelete");
+          bypassRisk = true;
+          reasons.push("find with -exec/-delete mutating action");
+        } else {
+          categories.add("readOnly");
+        }
+      } else if (effectiveExe === "git") {
+        const sub = effectiveArgs.find((a) => !a.startsWith("-")) ?? "";
+        if (["push", "pull", "fetch", "clone"].includes(sub)) {
+          categories.add("network");
+        } else if (["reset", "clean", "rm", "checkout", "rebase", "merge", "commit", "cherry-pick"].includes(sub)) {
+          categories.add("fileModify");
+          if (effectiveArgs.includes("--hard") || sub === "clean") {
+            destructive = true;
+            reasons.push(`Destructive git operation (git ${sub})`);
+          }
+        } else {
+          categories.add("readOnly");
+        }
       } else if (READ_ONLY_CMDS.has(effectiveExe)) {
         categories.add("readOnly");
       } else if (effectiveExe) {
@@ -245,8 +270,9 @@ export class PermissionEngine {
       }
 
       for (const arg of effectiveArgs) {
-        if (!arg.startsWith("-") && (arg.includes("/") || arg.startsWith("~") || arg === ".")) {
-          resolvedPaths.add(resolveSafePath(arg, cwd));
+        const val = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : arg;
+        if (!val.startsWith("-") && (val.includes("/") || val.startsWith("~") || val === ".")) {
+          resolvedPaths.add(resolveSafePath(val, cwd));
         }
       }
     }

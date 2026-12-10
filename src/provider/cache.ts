@@ -52,7 +52,14 @@ export class ResponseCache {
     return crypto.createHash("sha256").update(norm).digest("hex").slice(0, 20);
   }
 
+  public isCacheable(prompt: string): boolean {
+    return !/\b(time|date|now|today|uptime|pid|port|running|active|current|free|ram|disk|cpu|load)\b/i.test(
+      prompt
+    );
+  }
+
   public get(prompt: string, cwd: string, model: string): CacheEntry | null {
+    if (!this.isCacheable(prompt)) return null;
     const key = this.makeKey(prompt, cwd, model);
     const now = Date.now();
     const hit = this.entries.find((e) => e.key === key && now - e.createdAtMs < this.ttlMs);
@@ -60,7 +67,7 @@ export class ResponseCache {
   }
 
   public set(prompt: string, cwd: string, model: string, response: string): void {
-    if (!response.trim()) return;
+    if (!response.trim() || !this.isCacheable(prompt)) return;
     const key = this.makeKey(prompt, cwd, model);
     this.entries = [
       { key, response, model, createdAtMs: Date.now() },
