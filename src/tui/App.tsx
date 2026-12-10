@@ -31,7 +31,7 @@ import { DesignTokens, resolveTokens } from "./tokens.js";
 
 type UiPhase = "idle" | "thinking" | "awaiting_approval" | "running_bash";
 
-interface FeedItem {
+export interface FeedItem {
   id: string;
   kind: "banner" | "user" | "assistant" | "command" | "status" | "error";
   text: string;
@@ -41,6 +41,42 @@ interface FeedItem {
   durationMs?: number;
   status?: BashExecStatus;
   cwd?: string;
+}
+
+export function buildFeedFromSession(memory: MemoryStore, sessionId: string): FeedItem[] {
+  const items: FeedItem[] = [{ id: "banner_0", kind: "banner", text: "" }];
+  const events = memory.getSessionEvents(sessionId, 200);
+
+  if (events.length > 0) {
+    for (const ev of events) {
+      if (ev.eventType === "user_message" && typeof ev.payload.text === "string") {
+        items.push({ id: `ev_${ev.id}`, kind: "user", text: ev.payload.text });
+      } else if (ev.eventType === "bash_result" && typeof ev.payload.command === "string") {
+        const exitCode = ev.payload.exitCode === null ? null : Number(ev.payload.exitCode ?? 0);
+        items.push({
+          id: `ev_${ev.id}`,
+          kind: "command",
+          text: ev.payload.command,
+          stdout: String(ev.payload.stdoutPreview ?? ""),
+          exitCode,
+          durationMs: Number(ev.payload.durationMs ?? 0),
+          status: exitCode === 0 ? "completed" : "failed",
+          cwd: ev.cwd,
+        });
+      } else if (ev.eventType === "assistant_message" && typeof ev.payload.text === "string") {
+        items.push({ id: `ev_${ev.id}`, kind: "assistant", text: ev.payload.text });
+      }
+    }
+    return items;
+  }
+
+  const msgs = memory.getSessionMessages(sessionId, 100);
+  for (const m of msgs) {
+    if (m.role === "user" || m.role === "assistant") {
+      items.push({ id: `msg_${m.id}`, kind: m.role, text: m.content });
+    }
+  }
+  return items;
 }
 
 interface PendingApproval {
@@ -71,6 +107,7 @@ export interface AppProps {
   desktopEnv: string;
   credsMissing?: boolean;
   credsSummary?: string;
+  initialFeed?: FeedItem[];
 }
 
 const PERM_MODES: PermissionMode[] = ["always", "ask", "session", "deny"];
@@ -184,6 +221,7 @@ export const App: React.FC<AppProps> = ({
   desktopEnv,
   credsMissing,
   credsSummary = "not configured",
+  initialFeed,
 }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
@@ -193,7 +231,9 @@ export const App: React.FC<AppProps> = ({
   const tokens = resolveTokens(config.theme);
 
   const [sessionId, setSessionId] = useState(initialSessionId);
-  const [feed, setFeed] = useState<FeedItem[]>([{ id: "banner_0", kind: "banner", text: "" }]);
+  const [feed, setFeed] = useState<FeedItem[]>(
+    initialFeed && initialFeed.length > 0 ? initialFeed : [{ id: "banner_0", kind: "banner", text: "" }]
+  );
   const [streamingText, setStreamingText] = useState("");
   const [runningCommand, setRunningCommand] = useState<string | null>(null);
   const [progressSteps, setProgressSteps] = useState<ProgressStep[]>([]);
@@ -716,8 +756,15 @@ export const App: React.FC<AppProps> = ({
           agent.sessionId = target.id;
           agent.loadHistory(msgs);
           setSessionId(target.id);
+          setFeed([
+            ...buildFeedFromSession(memory, target.id),
+            {
+              id: `resumed_${Date.now()}`,
+              kind: "status",
+              text: `Resumed session ${target.id} (${target.title}).`,
+            },
+          ]);
           setActivePanel(null);
-          appendFeed({ kind: "status", text: `Resumed session ${target.id} (${target.title}).` });
           return;
         }
         if (input === "f") {

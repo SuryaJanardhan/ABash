@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { MemoryStore } from "../src/memory/store.js";
+import { buildFeedFromSession } from "../src/tui/App.js";
 import { completeFilePaths, filterSlashCommands } from "../src/tui/autocomplete.js";
 import { APPROVAL_OPTIONS } from "../src/tui/components/ApprovalModal.js";
 import { extractStructuredViews } from "../src/tui/components/StructuredView.js";
@@ -44,6 +49,42 @@ test("resolveTokens supports all 5 themes and NO_COLOR", () => {
   else process.env.NO_COLOR = prevNoColor;
   if (prevTerm === undefined) delete process.env.TERM;
   else process.env.TERM = prevTerm;
+});
+
+test("buildFeedFromSession restores full chat and bash history for resumed sessions", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abash-feed-"));
+  const store = new MemoryStore(path.join(tmpDir, "feed.db"));
+  const sess = store.createSession("Resume check", tmpDir);
+
+  store.appendEvent({
+    sessionId: sess.id,
+    turnId: "t1",
+    eventType: "user_message",
+    payload: { text: "Check kernel" },
+  });
+  store.appendEvent({
+    sessionId: sess.id,
+    turnId: "t1",
+    eventType: "bash_result",
+    payload: { command: "uname -r", exitCode: 0, durationMs: 8, stdoutPreview: "6.17.0-19-generic" },
+  });
+  store.appendEvent({
+    sessionId: sess.id,
+    turnId: "t1",
+    eventType: "assistant_message",
+    payload: { text: "Kernel is 6.17.0-19-generic, master Surya." },
+  });
+
+  const feed = buildFeedFromSession(store, sess.id);
+  assert.equal(feed.length, 4);
+  assert.equal(feed[0].kind, "banner");
+  assert.equal(feed[1].kind, "user");
+  assert.equal(feed[2].kind, "command");
+  assert.equal(feed[2].text, "uname -r");
+  assert.equal(feed[3].kind, "assistant");
+
+  store.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
 test("extractStructuredViews parses valid <render_view> and preserves invalid fallback", () => {
@@ -91,4 +132,40 @@ test("gradientSpans interpolates hex colors and supports tokyonight/catppuccin t
   else process.env.NO_COLOR = prevNoColor;
   if (prevTerm === undefined) delete process.env.TERM;
   else process.env.TERM = prevTerm;
+});
+
+test("buildFeedFromSession restores full chat and bash history for resumed sessions", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abash-feed-"));
+  const store = new MemoryStore(path.join(tmpDir, "feed.db"));
+  const sess = store.createSession("Resume check", tmpDir);
+
+  store.appendEvent({
+    sessionId: sess.id,
+    turnId: "t1",
+    eventType: "user_message",
+    payload: { text: "Check kernel" },
+  });
+  store.appendEvent({
+    sessionId: sess.id,
+    turnId: "t1",
+    eventType: "bash_result",
+    payload: { command: "uname -r", exitCode: 0, durationMs: 8, stdoutPreview: "6.17.0-19-generic" },
+  });
+  store.appendEvent({
+    sessionId: sess.id,
+    turnId: "t1",
+    eventType: "assistant_message",
+    payload: { text: "Kernel is 6.17.0-19-generic, master Surya." },
+  });
+
+  const feed = buildFeedFromSession(store, sess.id);
+  assert.equal(feed.length, 4);
+  assert.equal(feed[0].kind, "banner");
+  assert.equal(feed[1].kind, "user");
+  assert.equal(feed[2].kind, "command");
+  assert.equal(feed[2].text, "uname -r");
+  assert.equal(feed[3].kind, "assistant");
+
+  store.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });

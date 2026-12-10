@@ -23,7 +23,7 @@ import {
   writeRuntimeState,
 } from "./sessions/runtimeState.js";
 import { loadAllSkills } from "./skills/loader.js";
-import { App } from "./tui/App.js";
+import { App, buildFeedFromSession } from "./tui/App.js";
 import { formatTraceSummary } from "./agent/trace.js";
 
 const useColor = !process.env.NO_COLOR && process.env.TERM !== "dumb" && Boolean(process.stdout.isTTY);
@@ -262,6 +262,7 @@ async function runTui(resumeSessionId?: string, force = false): Promise<void> {
   if (priorMsgs.length > 0) {
     agent.loadHistory(priorMsgs);
   }
+  const initialFeed = buildFeedFromSession(memory, session.id);
 
   writeRuntimeState(session.id);
 
@@ -296,6 +297,7 @@ async function runTui(resumeSessionId?: string, force = false): Promise<void> {
         creds.source !== "none"
           ? `${creds.source} (${creds.accountId.slice(0, 6)}... / ****)`
           : "missing",
+      initialFeed,
     })
   );
 

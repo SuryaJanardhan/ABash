@@ -45,9 +45,10 @@ export interface AgentTurnResult {
   trace: TurnTrace;
 }
 
-export function buildBaseSystemPrompt(): string {
+export function buildBaseSystemPrompt(userName = "master Surya"): string {
   return [
-    "You are Abash, a concise, accurate Linux operating system assistant.",
+    `You are Abash, a concise, accurate Linux operating system assistant for ${userName}.`,
+    `Address the user respectfully as ${userName} when appropriate.`,
     "Rules:",
     "1. You have ONLY ONE execution tool: `bash`. Use it for all inspection, file, process, package, and system tasks.",
     "2. Prefer native `bash` tool calls. If unavailable, emit <bash_cmd>{\"command\":\"...\",\"reason\":\"...\"}</bash_cmd>.",
@@ -96,7 +97,7 @@ export class AgentRuntime {
   }
 
   public reset(): void {
-    this.history = [{ role: "system", content: buildBaseSystemPrompt() }];
+    this.history = [{ role: "system", content: buildBaseSystemPrompt(this.config.userName) }];
     this.taskState = undefined;
     this.referents = createEmptyReferents();
   }

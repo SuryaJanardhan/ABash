@@ -30,6 +30,7 @@ export type ThemeName =
   | "catppuccin";
 
 export interface AbashConfig {
+  userName: string;
   models: ModelConfig;
   limits: ExecutionLimits;
   theme: ThemeName;
@@ -37,6 +38,7 @@ export interface AbashConfig {
 }
 
 export const DEFAULT_CONFIG: AbashConfig = {
+  userName: "master Surya",
   models: {
     fast: "@cf/meta/llama-3.1-8b-instruct-fast",
     reasoning: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
