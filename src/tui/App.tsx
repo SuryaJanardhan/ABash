@@ -95,21 +95,14 @@ const FeedEntry: React.FC<{
   };
 }> = ({ item, tokens, expanded, dashboardProps }) => {
   if (item.kind === "banner") {
-    return (
-      <Dashboard
-        tokens={tokens}
-        version="0.3.0"
-        cwd={process.cwd()}
-        {...dashboardProps}
-      />
-    );
+    return <Dashboard tokens={tokens} warnings={dashboardProps.warnings} />;
   }
 
   if (item.kind === "user") {
     return (
       <Box marginBottom={1} backgroundColor={tokens.userBg} paddingX={1}>
-        <Text color={tokens.user} bold>
-          ❯{" "}
+        <Text color={tokens.secondary} bold>
+          ┃ ❯{" "}
         </Text>
         <Text color={tokens.fg} bold>
           {item.text}
@@ -122,12 +115,9 @@ const FeedEntry: React.FC<{
     const { cleanText, views } = extractStructuredViews(item.text);
     const mdLines = parseMarkdownLines(cleanText);
     return (
-      <Box flexDirection="column" marginBottom={1}>
+      <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
         {mdLines.map((line, idx) => (
           <Box key={idx}>
-            <Text color={tokens.primary} bold>
-              {idx === 0 ? "◆ " : "  "}
-            </Text>
             <Text>
               {line.spans.map((s, si) => (
                 <Text
@@ -976,10 +966,11 @@ export const App: React.FC<AppProps> = ({
 
       {busy && !pendingApproval ? (
         <Spinner
+          mode={phase === "running_bash" ? "running" : "thinking"}
           label={
             phase === "running_bash" && runningCommand
-              ? `Bash(${runningCommand.slice(0, 56)})`
-              : "Reasoning…"
+              ? `Bash: ${runningCommand.slice(0, 56)}`
+              : "Thinking"
           }
           startedAtMs={busyStartMs}
           tokens={tokens}

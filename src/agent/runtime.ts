@@ -8,12 +8,14 @@ import { executePrivilegedBash } from "../privilege/sudo.js";
 import { formatResolvedPathsHint, recordFrequentPath, resolveMentionedPaths } from "../profiler/filesystem.js";
 import { discoverSystemProfile, selectRelevantProfileContext, SystemProfile } from "../profiler/system.js";
 import { ChatMessage, CloudflareProvider } from "../provider/cloudflare.js";
+import { ResponseCache } from "../provider/cache.js";
 import { BashToolCall, stripStructuredTags } from "../provider/protocol.js";
 import { CapabilityCategory, PermissionEngine, PolicyEvaluation } from "../security/policy.js";
 import { loadAllSkills, selectRelevantSkills, SkillDefinition } from "../skills/loader.js";
 import { classifyTaskComplexity } from "./complexity.js";
 import { assembleBudgetedContext, buildEphemeralMessages } from "./context.js";
 import {
+  buildSessionAnchor,
   createEmptyReferents,
   detectUserCorrection,
   reconstructReferentsFromEvents,
@@ -77,6 +79,7 @@ export class AgentRuntime {
   private history: ChatMessage[] = [];
   private taskState: TaskState | undefined;
   private referents: WorkingReferents = createEmptyReferents();
+  private readonly cache = new ResponseCache();
   private readonly profile: SystemProfile;
   private readonly skills: SkillDefinition[];
 
@@ -198,10 +201,12 @@ export class AgentRuntime {
     // 3. Lazy Skill Loading
     const matchedSkills = assessment.needsSkills ? selectRelevantSkills(userInput, this.skills, 2) : [];
 
-    // 4. Budgeted Ephemeral Context Assembly
+    // 4. Budgeted Ephemeral Context Assembly (includes rolling session anchor)
+    const anchor = buildSessionAnchor(this.referents);
     const budgetRes = assembleBudgetedContext(
       [
         { name: "OS", content: osSlice, priority: 95 },
+        { name: "Anchor", content: anchor, priority: 93 },
         { name: "ActiveReferents", content: refHint, priority: 92 },
         { name: "Paths", content: fsHint, priority: 90 },
         {
@@ -247,9 +252,42 @@ export class AgentRuntime {
       }
     }
 
+    // Route both simple AND moderate tasks to fast 8B; reserve 70B for complex tasks or auto-escalation
     let activeModel =
-      assessment.complexity === "simple" ? this.config.models.fast : this.config.models.reasoning;
+      assessment.complexity === "complex" ? this.config.models.reasoning : this.config.models.fast;
     let escalated = false;
+
+    // Serve exact repeated conversational/read-only queries from local cache at 0 Neurons
+    if (assessment.complexity === "simple") {
+      const cached = this.cache.get(userInput, process.cwd(), activeModel);
+      if (cached) {
+        this.history.push({ role: "assistant", content: cached.response });
+        callbacks.onStatus?.("Served from local cache (0 Neurons).");
+        const cacheTrace: TurnTrace = {
+          complexity: assessment.complexity,
+          modelUsed: `${activeModel} (cached)`,
+          escalated: false,
+          contextSections: [],
+          retrievedMemories: [],
+          retrievalLatencyMs,
+          modelCalls: 0,
+          modelLatencyMs: 0,
+          bashCalls: 0,
+          bashLatencyMs: 0,
+          compactedMessages,
+          retries: 0,
+          finalStatus: "completed",
+        };
+        callbacks.onTrace?.(cacheTrace);
+        return {
+          finalResponse: cached.response,
+          stepsExecuted: 0,
+          aborted: false,
+          contextTokens: this.getContextTokens(),
+          trace: cacheTrace,
+        };
+      }
+    }
 
     const trace: TurnTrace = {
       complexity: assessment.complexity,
@@ -307,6 +345,9 @@ export class AgentRuntime {
       if (completion.toolCalls.length === 0) {
         finalResponse = stripStructuredTags(completion.content);
         this.history.push({ role: "assistant", content: finalResponse });
+        if (assessment.complexity === "simple" && stepsExecuted === 0) {
+          this.cache.set(userInput, process.cwd(), activeModel, finalResponse);
+        }
         if (/\b(because|chose|reason|instead of|approach)\b/i.test(finalResponse)) {
           this.referents.lastDecisions.unshift(finalResponse.slice(0, 180));
           if (this.referents.lastDecisions.length > 4) this.referents.lastDecisions.pop();
@@ -426,6 +467,9 @@ export class AgentRuntime {
 
       trace.bashCalls++;
       trace.bashLatencyMs += Date.now() - bashStart;
+      if (!evaluation.categories.every((c) => c === "readOnly")) {
+        this.cache.invalidateAll();
+      }
       callbacks.onCommandResult?.(call, result);
 
       updateReferentsFromBash(

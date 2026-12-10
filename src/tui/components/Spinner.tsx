@@ -1,40 +1,59 @@
 import React, { useEffect, useState } from "react";
+import cliSpinners from "cli-spinners";
 import { Box, Text } from "ink";
-import { DesignTokens, gradientSpans } from "../tokens.js";
-
-const FRAMES_UNICODE = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
-const FRAMES_ASCII = ["|", "/", "-", "\\"];
+import { DesignTokens } from "../tokens.js";
 
 export interface SpinnerProps {
   label: string;
+  mode?: "thinking" | "running";
   startedAtMs: number;
   tokens: DesignTokens;
   hint?: string;
 }
 
-export const Spinner: React.FC<SpinnerProps> = ({ label, startedAtMs, tokens, hint }) => {
+const CYCLE_COLORS = ["#a78bfa", "#22d3ee", "#34d399", "#f472b6", "#fbbf24"];
+
+export const Spinner: React.FC<SpinnerProps> = ({
+  label,
+  mode = "thinking",
+  startedAtMs,
+  tokens,
+  hint,
+}) => {
   const [tick, setTick] = useState(0);
 
+  const spinner = mode === "running" ? cliSpinners.aesthetic : cliSpinners.dots12;
+  const barSpinner = cliSpinners.bouncingBar;
+
   useEffect(() => {
-    const timer = setInterval(() => setTick((t) => t + 1), 85);
+    const timer = setInterval(() => setTick((t) => t + 1), 80);
     return () => clearInterval(timer);
   }, []);
 
-  const frames = tokens.unicode ? FRAMES_UNICODE : FRAMES_ASCII;
-  const frame = frames[tick % frames.length];
+  const frame = tokens.unicode
+    ? spinner.frames[tick % spinner.frames.length]
+    : cliSpinners.line.frames[tick % cliSpinners.line.frames.length];
+  const barFrame = tokens.unicode
+    ? barSpinner.frames[tick % barSpinner.frames.length]
+    : "";
   const elapsed = ((Date.now() - startedAtMs) / 1000).toFixed(1);
-  const grad = gradientSpans(label, tokens.primary, tokens.secondary);
+  const animColor = tokens.noColor
+    ? undefined
+    : CYCLE_COLORS[Math.floor(tick / 3) % CYCLE_COLORS.length];
 
   return (
     <Box marginBottom={1}>
-      <Text color={tokens.secondary} bold>
+      <Text color={animColor} bold>
         {frame}{" "}
       </Text>
-      {grad.map((g, i) => (
-        <Text key={i} color={g.color}>
-          {g.char}
+      {barFrame ? (
+        <Text color={tokens.secondary} bold>
+          {barFrame}{" "}
         </Text>
-      ))}
+      ) : null}
+      <Text color={tokens.fg} bold>
+        {label}
+      </Text>
       <Text color={tokens.muted}>
         {" "}
         ({elapsed}s{hint ? ` • ${hint}` : ""})

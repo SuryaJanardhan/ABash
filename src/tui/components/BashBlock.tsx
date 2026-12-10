@@ -77,16 +77,19 @@ export const BashBlock: React.FC<BashBlockProps> = ({
         <Text color={badge.color} bold>
           ┃ {badge.glyph}{" "}
         </Text>
-        <Text bold color={tokens.fg}>
-          Bash
+        <Text
+          backgroundColor={tokens.noColor ? undefined : badge.color}
+          color={tokens.noColor ? undefined : "black"}
+          bold
+        >
+          {" BASH "}
         </Text>
-        <Text color={tokens.muted}>(</Text>
+        <Text> </Text>
         {cmdSpans.map((s, i) => (
           <Text key={i} color={tokens.noColor ? undefined : s.color} bold={s.bold}>
             {s.text}
           </Text>
         ))}
-        <Text color={tokens.muted}>)</Text>
         <Text color={status === "failed" || status === "timed_out" ? badge.color : tokens.muted}>
           {" "}
           [{badge.label}

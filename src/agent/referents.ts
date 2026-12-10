@@ -181,3 +181,19 @@ export function resolveConversationalReferences(
 
   return lines.join("\n");
 }
+
+/**
+ * Ultra-compact (~35 tokens) rolling session anchor injected on every turn
+ * so the model always retains thread continuity even after compaction.
+ */
+export function buildSessionAnchor(ref: WorkingReferents): string {
+  const parts: string[] = [];
+  if (ref.lastObjective) parts.push(`Goal: ${ref.lastObjective.slice(0, 80)}`);
+  if (ref.lastCommands[0]) {
+    parts.push(`LastCmd: ${ref.lastCommands[0].command.slice(0, 60)} (exit=${ref.lastCommands[0].exitCode})`);
+  }
+  if (ref.lastAffectedPaths.length > 0) {
+    parts.push(`Paths: ${ref.lastAffectedPaths.slice(0, 3).join(", ")}`);
+  }
+  return parts.join(" | ");
+}

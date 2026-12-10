@@ -17,11 +17,14 @@
     "node": ">=22.0.0"
   },
   "devDependencies": {
+    "@types/figlet": "^1.7.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.3.3",
     "typescript": "^5.7.0"
   },
   "dependencies": {
+    "cli-spinners": "^3.4.0",
+    "figlet": "^1.13.0",
     "ink": "^8.0.0",
     "react": "^19.3.1"
   }

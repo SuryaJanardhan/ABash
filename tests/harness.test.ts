@@ -5,10 +5,12 @@ import path from "node:path";
 import test from "node:test";
 import { classifyTaskComplexity } from "../src/agent/complexity.js";
 import { assembleBudgetedContext, buildEphemeralMessages } from "../src/agent/context.js";
+import { buildSessionAnchor, createEmptyReferents, updateReferentsFromBash } from "../src/agent/referents.js";
 import { truncateOutput } from "../src/executor/bash.js";
 import { consolidateMemory } from "../src/memory/consolidator.js";
 import { MemoryStore } from "../src/memory/store.js";
 import { resolveMentionedPaths } from "../src/profiler/filesystem.js";
+import { ResponseCache } from "../src/provider/cache.js";
 
 test("classifyTaskComplexity routes simple, moderate, and complex tasks", () => {
   const simple = classifyTaskComplexity("check my free ram");
@@ -142,4 +144,26 @@ test("truncateOutput strips ANSI, collapses duplicates, and preserves middle err
   assert.doesNotMatch(out, /\x1b\[32m/);
   assert.match(out, /repeated 2 more times/);
   assert.match(out, /FATAL: disk quota exceeded/);
+});
+
+test("ResponseCache caches simple responses and invalidates on mutation", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abash-cache-"));
+  const cache = new ResponseCache(path.join(tmpDir, "cache.json"), 60_000);
+
+  cache.set("check ram", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast", "4.7 GB free");
+  const hit = cache.get("  check   ram ", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast");
+  assert.ok(hit);
+  assert.equal(hit.response, "4.7 GB free");
+
+  cache.invalidateAll();
+  assert.equal(cache.get("check ram", "/home/surya", "@cf/meta/llama-3.1-8b-instruct-fast"), null);
+
+  const ref = createEmptyReferents();
+  ref.lastObjective = "Clean downloads";
+  updateReferentsFromBash(ref, "ls ~/Downloads", "a.pdf", 0, "/home/surya", ["/home/surya/Downloads"]);
+  const anchor = buildSessionAnchor(ref);
+  assert.match(anchor, /Goal: Clean downloads/);
+  assert.match(anchor, /LastCmd: ls ~\/Downloads/);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
