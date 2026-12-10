@@ -72,7 +72,18 @@ export function parseStructuredFallback(text: string): BashToolCall | null {
 
   const tagMatch = text.match(/<bash_cmd>\s*([\s\S]*?)\s*<\/bash_cmd>/i);
   const jsonCandidate = tagMatch ? tagMatch[1] : extractJsonBlock(text);
-  if (!jsonCandidate) return null;
+  if (!jsonCandidate) {
+    const pyCall = text.match(/\[?bash\(\s*command\s*=\s*(['"])([\s\S]*?)\1(?:\s*,\s*reason\s*=\s*(['"])([\s\S]*?)\3)?\s*\)\]?/i);
+    if (pyCall && pyCall[2].trim()) {
+      return {
+        id: `fallback_${Date.now()}`,
+        command: pyCall[2].trim(),
+        reason: pyCall[4]?.trim(),
+        protocol: "structured_fallback",
+      };
+    }
+    return null;
+  }
 
   try {
     const obj = JSON.parse(jsonCandidate) as {
@@ -96,6 +107,17 @@ export function parseStructuredFallback(text: string): BashToolCall | null {
     }
   } catch {
     return null;
+  }
+
+  // Match Python-style [bash(command="...", reason="...")] emitted by Llama 4 Scout
+  const pyCall = text.match(/\[?bash\(\s*command\s*=\s*(['"])([\s\S]*?)\1(?:\s*,\s*reason\s*=\s*(['"])([\s\S]*?)\3)?\s*\)\]?/i);
+  if (pyCall && pyCall[2].trim()) {
+    return {
+      id: `fallback_${Date.now()}`,
+      command: pyCall[2].trim(),
+      reason: pyCall[4]?.trim(),
+      protocol: "structured_fallback",
+    };
   }
 
   return null;

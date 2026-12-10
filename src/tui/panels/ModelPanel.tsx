@@ -19,6 +19,13 @@ export const KNOWN_MODELS: ModelCatalogEntry[] = [
     costHint: "higher Neurons/tok",
   },
   {
+    id: "@cf/meta/llama-4-scout-17b-16e-instruct",
+    tier: "fast",
+    contextHint: "128K",
+    toolCalling: "native + fallback",
+    costHint: "~7 Neurons/req",
+  },
+  {
     id: "@cf/meta/llama-3.1-8b-instruct-fast",
     tier: "fast",
     contextHint: "128K",

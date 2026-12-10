@@ -40,9 +40,9 @@ export interface AbashConfig {
 export const DEFAULT_CONFIG: AbashConfig = {
   userName: "master Surya",
   models: {
-    fast: "@cf/meta/llama-3.1-8b-instruct-fast",
+    fast: "@cf/meta/llama-4-scout-17b-16e-instruct",
     reasoning: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    fallback: "@cf/meta/llama-3.1-8b-instruct-fast",
+    fallback: "@cf/meta/llama-4-scout-17b-16e-instruct",
     activeTier: "reasoning",
   },
   limits: {

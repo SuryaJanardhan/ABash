@@ -115,10 +115,13 @@ export class CloudflareProvider {
       this.credentials.accountId
     )}/ai/v1/chat/completions`;
 
+    // Use non-streaming JSON when tools are enabled so Cloudflare returns reliable native tool_calls
+    const useStream = Boolean(options.disableTools);
+
     const body: Record<string, unknown> = {
       model,
       messages: options.messages,
-      stream: true,
+      stream: useStream,
       max_tokens: options.maxTokens ?? 1024,
       temperature: options.temperature ?? 0.2,
     };
@@ -150,6 +153,54 @@ export class CloudflareProvider {
       };
       err.status = res.status;
       throw err;
+    }
+
+    if (!useStream) {
+      const rawBody = await res.text();
+      let json: {
+        choices?: Array<{
+          message?: {
+            content?: string | number | null;
+            tool_calls?: RawNativeToolCall[];
+          };
+        }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number; neurons?: number };
+      };
+      try {
+        json = JSON.parse(rawBody);
+      } catch (e) {
+        throw new Error(`Cloudflare returned non-JSON response (${(e as Error).message}): ${rawBody.slice(0, 200)}`);
+      }
+      const msg = json.choices?.[0]?.message;
+      const content =
+        msg?.content !== undefined && msg?.content !== null ? String(msg.content) : "";
+      const promptTokens = json.usage?.prompt_tokens ?? 100;
+      const completionTokens = json.usage?.completion_tokens ?? Math.max(1, Math.ceil(content.length / 4));
+      const actualNeurons = json.usage?.neurons;
+
+      this.usageTracker.record(
+        model,
+        promptTokens,
+        completionTokens,
+        actualNeurons && actualNeurons > 0 ? actualNeurons : undefined
+      );
+
+      let toolCalls = parseNativeToolCalls(msg?.tool_calls);
+      if (toolCalls.length === 0) {
+        const fallback = parseStructuredFallback(content);
+        if (fallback) toolCalls = [fallback];
+      }
+      if (toolCalls.length === 0 && content) {
+        options.onToken?.(content);
+      }
+
+      return {
+        content,
+        toolCalls,
+        modelUsed: model,
+        promptTokens,
+        completionTokens,
+      };
     }
 
     if (!res.body) {
