@@ -47,3 +47,12 @@ test("parseStructuredFallback extracts fenced JSON fallback", () => {
   assert.ok(call);
   assert.equal(call.command, "ls -la");
 });
+
+test("parseStructuredFallback extracts bare Llama 3.3 inline parameters JSON", () => {
+  const text =
+    'Master Surya, trying brave-browser:\n{"name": "bash", "parameters": {"command": "brave-browser https://news.ycombinator.com", "reason": "open browser"}}';
+  const call = parseStructuredFallback(text);
+  assert.ok(call);
+  assert.equal(call.command, "brave-browser https://news.ycombinator.com");
+  assert.equal(call.reason, "open browser");
+});

@@ -75,13 +75,22 @@ export function parseStructuredFallback(text: string): BashToolCall | null {
   if (!jsonCandidate) return null;
 
   try {
-    const obj = JSON.parse(jsonCandidate) as { tool?: unknown; command?: unknown; reason?: unknown };
+    const obj = JSON.parse(jsonCandidate) as {
+      tool?: unknown;
+      name?: unknown;
+      command?: unknown;
+      reason?: unknown;
+      parameters?: { command?: unknown; reason?: unknown };
+      arguments?: { command?: unknown; reason?: unknown };
+    };
+    const inner = obj.parameters ?? obj.arguments ?? obj;
     if (obj.tool && obj.tool !== "bash") return null;
-    if (typeof obj.command === "string" && obj.command.trim().length > 0) {
+    if (obj.name && obj.name !== "bash") return null;
+    if (typeof inner.command === "string" && inner.command.trim().length > 0) {
       return {
         id: `fallback_${Date.now()}`,
-        command: obj.command.trim(),
-        reason: typeof obj.reason === "string" ? obj.reason.trim() : undefined,
+        command: inner.command.trim(),
+        reason: typeof inner.reason === "string" ? inner.reason.trim() : undefined,
         protocol: "structured_fallback",
       };
     }
@@ -95,6 +104,15 @@ export function parseStructuredFallback(text: string): BashToolCall | null {
 function extractJsonBlock(text: string): string | null {
   const fenced = text.match(/```(?:json|bash_cmd)?\s*(\{[\s\S]*?"command"\s*:[\s\S]*?\})\s*```/i);
   if (fenced) return fenced[1];
+
+  // Match bare inline Llama 3.3 tool-call JSON: {"name": "bash", "parameters": {"command": "..."}}
+  const inlineTool = text.match(/(\{"name"\s*:\s*"bash"[\s\S]*?"command"\s*:[\s\S]*?\}\s*\})/i);
+  if (inlineTool) return inlineTool[1];
+
+  // Match bare single-line {"command": "..."}
+  const inlineCmd = text.match(/(\{"command"\s*:\s*"[^"]+"[^}]*\})/i);
+  if (inlineCmd) return inlineCmd[1];
+
   return null;
 }
 
@@ -102,6 +120,7 @@ export function stripStructuredTags(text: string): string {
   return text
     .replace(/<bash_cmd>[\s\S]*?<\/bash_cmd>/gi, "")
     .replace(/<local_context>[\s\S]*?<\/local_context>/gi, "")
+    .replace(/\{"name"\s*:\s*"bash"[\s\S]*?\}\s*\}/gi, "")
     .replace(/^\[Response\]\s*/i, "")
     .trim();
 }
