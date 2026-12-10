@@ -99,5 +99,9 @@ function extractJsonBlock(text: string): string | null {
 }
 
 export function stripStructuredTags(text: string): string {
-  return text.replace(/<bash_cmd>[\s\S]*?<\/bash_cmd>/gi, "").trim();
+  return text
+    .replace(/<bash_cmd>[\s\S]*?<\/bash_cmd>/gi, "")
+    .replace(/<local_context>[\s\S]*?<\/local_context>/gi, "")
+    .replace(/^\[Response\]\s*/i, "")
+    .trim();
 }
