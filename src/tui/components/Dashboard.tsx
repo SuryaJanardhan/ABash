@@ -8,7 +8,7 @@ export interface DashboardProps {
   warnings?: string[];
 }
 
-const BAND_COLORS = ["#c4b5fd", "#7dd3fc", "#5eead4"];
+const BAND_COLORS = ["#f0abfc", "#38bdf8", "#4ade80"];
 
 let cachedBannerLines: string[] | null = null;
 

@@ -50,7 +50,7 @@ export const Composer: React.FC<ComposerProps> = ({
       {value.length === 0 ? (
         <Box paddingX={1}>
           <Text bold color={tokens.primary}>
-            »{" "}
+            ▸{" "}
           </Text>
           <Text backgroundColor={tokens.primary} color={tokens.name === "light" ? "white" : "black"}>
             {" "}
@@ -71,7 +71,7 @@ export const Composer: React.FC<ComposerProps> = ({
           return (
             <Box key={idx} paddingX={1}>
               <Text bold color={tokens.primary}>
-                {idx === 0 ? "» " : "  "}
+                {idx === 0 ? "▸ " : "  "}
               </Text>
               <Text color={tokens.fg}>
                 {before}

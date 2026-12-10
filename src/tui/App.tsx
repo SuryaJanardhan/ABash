@@ -138,8 +138,8 @@ const FeedEntry: React.FC<{
   if (item.kind === "user") {
     return (
       <Box marginBottom={1} backgroundColor={tokens.userBg} paddingX={1}>
-        <Text color={tokens.secondary} bold>
-          ┃ »{" "}
+        <Text color={tokens.primary} bold>
+          ┃{" "}
         </Text>
         <Text color={tokens.fg} bold>
           {item.text}
