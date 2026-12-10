@@ -8,14 +8,14 @@ export interface DashboardProps {
   warnings?: string[];
 }
 
-const BAND_COLORS = ["#a78bfa", "#818cf8", "#38bdf8", "#22d3ee", "#34d399", "#f472b6"];
+const BAND_COLORS = ["#c4b5fd", "#7dd3fc", "#5eead4"];
 
 let cachedBannerLines: string[] | null = null;
 
 function getBannerLines(): string[] {
   if (cachedBannerLines) return cachedBannerLines;
   try {
-    const raw = figlet.textSync("ABASH", { font: "ANSI Shadow" });
+    const raw = figlet.textSync("ABASH", { font: "Mini" });
     cachedBannerLines = raw.split("\n").filter((l) => l.trim().length > 0);
   } catch {
     cachedBannerLines = ["  [ ABASH ]  "];
@@ -27,7 +27,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ tokens, warnings = [] }) =
   const lines = tokens.unicode ? getBannerLines() : ["  [ ABASH ]  "];
 
   return (
-    <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
+    <Box flexDirection="column" paddingTop={1} marginBottom={1} paddingLeft={1}>
       {lines.map((line, idx) => (
         <Text
           key={idx}

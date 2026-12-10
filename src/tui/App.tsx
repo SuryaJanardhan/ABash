@@ -102,7 +102,7 @@ const FeedEntry: React.FC<{
     return (
       <Box marginBottom={1} backgroundColor={tokens.userBg} paddingX={1}>
         <Text color={tokens.secondary} bold>
-          ┃ ❯{" "}
+          ┃ »{" "}
         </Text>
         <Text color={tokens.fg} bold>
           {item.text}

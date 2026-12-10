@@ -30,7 +30,7 @@ test("resolveTokens supports all 5 themes and NO_COLOR", () => {
   process.env.TERM = "xterm-256color";
 
   const dark = resolveTokens("dark");
-  assert.equal(dark.primary, "#a78bfa");
+  assert.equal(dark.primary, "#c4b5fd");
   assert.equal(resolveTokens("cyberpunk").secondary, "#00f0ff");
   assert.equal(resolveTokens("monochrome").primary, "whiteBright");
   assert.equal(resolveTokens("native").primary, "magenta");
