@@ -11,7 +11,9 @@ export interface ComplexityAssessment {
 
 const CONVERSATIONAL_PATTERNS = [
   /^(?:hi(?:\s+there)?|hello(?:\s+there)?|hey(?:\s+there)?|yo|sup|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)[!?. ]*$/i,
-  /^(?:who\s+are\s+you|what\s+(?:can\s+you\s+do|is\s+abash)|why\s+(?:are|r)\s+(?:you|u)\s+.*|how\s+(?:are|r)\s+(?:you|u))[!?. ]*$/i,
+  /^(?:yes|yeah|yep|no|nope|nah|ok|okay|sure|fine|cool|nice|lol|wtf|really|why|what|huh|i\s+didn'?t|who\s+asked)[!?. ]*$/i,
+  /^(?:u|you)\s+(?:are\s+)?(?:dumb|dumg|stupid|weird|smart|good|bad|cool)[!?. ]*$/i,
+  /^(?:who\s+are\s+you|what\s+(?:can\s+you\s+do|is\s+abash)|why\s+(?:are|r)\s+(?:you|u)\s+.*|how\s+(?:are|r)\s+(?:you|u)|can\s+(?:you|u)\s+edit\s+.*)[!?. ]*$/i,
 ];
 
 const SIMPLE_PATTERNS = [
